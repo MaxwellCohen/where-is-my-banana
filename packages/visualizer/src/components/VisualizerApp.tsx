@@ -16,8 +16,10 @@ import { SunburstView } from "./charts/SunburstView";
 import { RouteGraph } from "./charts/RouteGraph";
 import { RoutesChart } from "./charts/RoutesChart";
 import { findNode } from "@/lib/viz-layout";
-import { walkTree } from "@/lib/tree-utils";
+import { fileMatches, includesQuery } from "@/lib/search";
+import { collectQueryHits, walkTree } from "@/lib/tree-utils";
 import {
+  compareWinsForRoute,
   firstLoadBytes,
   loadWinsFromFile,
   safeSavings,
@@ -57,6 +59,8 @@ export function VisualizerApp() {
   const [winId, setWinId] = useState<string | null>(null);
   const [onlyWins, setOnlyWins] = useState(false);
   const [zoomId, setZoomId] = useState<string | null>(null);
+  const [routeQuery, setRouteQuery] = useState("");
+  const [fileQuery, setFileQuery] = useState("");
 
   const uploadId = useRef(0);
   const launchRead = useRef(false);
@@ -200,8 +204,8 @@ export function VisualizerApp() {
 
   const routeWins = useMemo(() => winsForRoute(wins, selected), [wins, selected]);
   const sortedWins = useMemo(
-    () => [...routeWins].sort((a, b) => b.totalSavedBytes - a.totalSavedBytes),
-    [routeWins],
+    () => [...routeWins].sort((a, b) => compareWinsForRoute(a, b, selected)),
+    [routeWins, selected],
   );
   const activeWin = wins?.wins.find((w) => w.id === winId) ?? null;
   const hl = useMemo(
@@ -209,11 +213,31 @@ export function VisualizerApp() {
     [activeWin],
   );
   const hits = useMemo(() => (tree ? collectHitAncestors(tree, hl) : undefined), [tree, hl]);
-  const visibleRoutes = useMemo(
+  const listedRoutes = useMemo(
     () =>
       wins && onlyWins ? bundle.routes.filter((r) => winsForRoute(wins, r.route).length > 0) : bundle.routes,
     [wins, onlyWins, bundle],
   );
+  const visibleRoutes = useMemo(
+    () => listedRoutes.filter((r) => includesQuery(r.route, routeQuery)),
+    [listedRoutes, routeQuery],
+  );
+  const shownImporters = useMemo(
+    () => importers.filter((row) => fileMatches(row.label, row.path, fileQuery)),
+    [importers, fileQuery],
+  );
+  const queryHits = useMemo(
+    () => (tree && fileQuery.trim() ? collectQueryHits(tree, fileQuery) : undefined),
+    [tree, fileQuery],
+  );
+
+  useEffect(() => {
+    if (!routeQuery.trim() || visibleRoutes.some((r) => r.route === selected)) return;
+    const next = visibleRoutes[0];
+    if (!next) return;
+    setSelected(next.route);
+    setZoomId(null);
+  }, [routeQuery, visibleRoutes, selected]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
 
@@ -345,6 +369,19 @@ export function VisualizerApp() {
         <div className="layout">
           <aside className="sidebar">
             <h2>Routes</h2>
+            <input
+              className="sidebar-search"
+              type="search"
+              placeholder="Filter routes…"
+              value={routeQuery}
+              onChange={(e) => setRouteQuery(e.target.value)}
+              aria-label="Filter routes"
+            />
+            {routeQuery.trim() ? (
+              <p className="filter-count">
+                {visibleRoutes.length} of {listedRoutes.length}
+              </p>
+            ) : null}
             {wins ? (
               <label className="check">
                 <input
@@ -355,6 +392,9 @@ export function VisualizerApp() {
                 Only routes with wins
               </label>
             ) : null}
+            {visibleRoutes.length === 0 ? (
+              <p className="empty">No routes match.</p>
+            ) : (
             <ul className="route-list">
               {visibleRoutes.map((r) => (
                 <li key={r.route}>
@@ -370,11 +410,18 @@ export function VisualizerApp() {
                 </li>
               ))}
             </ul>
+            )}
 
             {wins ? (
               <>
                 <h2>Top wins{routeWins.length ? ` · ${selected}` : ""}</h2>
-                <WinsPanel wins={sortedWins} droppedWins={wins.droppedWins} selectedId={winId} onSelect={setWinId} />
+                <WinsPanel
+                  wins={sortedWins}
+                  route={selected}
+                  droppedWins={wins.droppedWins}
+                  selectedId={winId}
+                  onSelect={setWinId}
+                />
               </>
             ) : null}
 
@@ -402,8 +449,23 @@ export function VisualizerApp() {
                 <span>
                   first load: {flBytes !== undefined ? formatBytes(flBytes) : "n/a"}
                 </span>
-                <span className="save">safe savings available: {formatBytes(saveBytes)}</span>
+                <span
+                  className="save"
+                  title="Predicted first-load drop from safe wins on this route. A lazy import that only moves bytes into a preload counts as zero."
+                >
+                  safe savings available: {formatBytes(saveBytes)}
+                </span>
               </div>
+            ) : null}
+            {view === "importers" || view === "tree" ? (
+              <input
+                className="file-search"
+                type="search"
+                placeholder={view === "importers" ? "Filter files…" : "Find in this route…"}
+                value={fileQuery}
+                onChange={(e) => setFileQuery(e.target.value)}
+                aria-label={view === "importers" ? "Filter files" : "Find a module in this route"}
+              />
             ) : null}
             {view === "importers" ? (
               <>
@@ -411,8 +473,9 @@ export function VisualizerApp() {
                   Sorted by <strong>pulls in</strong> — import-graph closure weight on{" "}
                   <code>{selected}</code> ({side}). Expand a row to see the heaviest modules that
                   file drags in.
+                  {fileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
                 </p>
-                <ImporterTable rows={importers} />
+                <ImporterTable rows={shownImporters} />
               </>
             ) : view === "ornaments" ? (
               <RouteGraph
@@ -457,9 +520,22 @@ export function VisualizerApp() {
                   <span>Routes</span>
                   <span>% of route</span>
                 </div>
+                {fileQuery.trim() ? (
+                  <p className="hint">
+                    {queryHits?.matches ?? 0} match{(queryHits?.matches ?? 0) === 1 ? "" : "es"} in this route.
+                  </p>
+                ) : null}
                 {tree ? (
                   <ul className="forest">
-                    <TreeNodeRow node={tree} depth={0} routeTotal={routeTotal || 1} hl={hl} hits={hits} />
+                    <TreeNodeRow
+                      node={tree}
+                      depth={0}
+                      routeTotal={routeTotal || 1}
+                      hl={hl}
+                      hits={hits}
+                      query={fileQuery}
+                      queryHits={queryHits?.nodes}
+                    />
                   </ul>
                 ) : (
                   <p className="empty">No tree for this route on the {side} side.</p>

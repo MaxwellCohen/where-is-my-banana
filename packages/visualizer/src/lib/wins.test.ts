@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { editPrompt, pathsMatch, normalizePath, parseWinsReport, safeSavings } from "./wins";
+import {
+  compareWinsForRoute,
+  editPrompt,
+  expectedSavedBytes,
+  pathsMatch,
+  normalizePath,
+  parseWinsReport,
+  routeExpectedBytes,
+  safeSavings,
+} from "./wins";
 
 const win = (over: Record<string, unknown> = {}) => ({
   id: "w1",
@@ -68,5 +77,58 @@ describe("helpers", () => {
     const r = parseWinsReport(report([win(), win({ id: "w2", safety: "needs-review" })]));
     expect(safeSavings(r, "/")).toBe(100);
     expect(editPrompt(r.wins[0])).toContain("1. one");
+  });
+});
+
+describe("predicted savings", () => {
+  it("keeps predicted fields and drops malformed ones", () => {
+    const r = parseWinsReport(
+      report([
+        win({
+          id: "ok",
+          predictedSavedBytes: 80,
+          confidence: "low",
+          movesToPreloadedBytes: 0,
+          status: "failed-previously",
+          alsoReachableVia: [["app/layout.tsx", "chart.tsx"]],
+        }),
+        win({ id: "bad-fields", predictedSavedBytes: -5, confidence: "nope", alsoReachableVia: ["nope"], status: "nope" }),
+      ]),
+    );
+    expect(r.wins[0]).toMatchObject({
+      predictedSavedBytes: 80,
+      confidence: "low",
+      movesToPreloadedBytes: 0,
+      status: "failed-previously",
+      alsoReachableVia: [["app/layout.tsx", "chart.tsx"]],
+    });
+    expect(r.wins[1].predictedSavedBytes).toBeUndefined();
+    expect(r.wins[1].confidence).toBeUndefined();
+    expect(r.wins[1].alsoReachableVia).toBeUndefined();
+    expect(r.wins[1].status).toBeUndefined();
+  });
+
+  it("charges the lazy runtime per route and ignores preload-only wins", () => {
+    const r = parseWinsReport(
+      report([
+        win({ id: "lazy", totalSavedBytes: 10000, predictedSavedBytes: 8500, routes: { "/": 10000, "/dash": 4000 } }),
+        win({
+          id: "preload",
+          totalSavedBytes: 22000,
+          predictedSavedBytes: 0,
+          movesToPreloadedBytes: 22000,
+          routes: { "/": 22000 },
+        }),
+        win({ id: "old" }),
+      ]),
+    );
+    const lazy = r.wins.find((w) => w.id === "lazy")!;
+    const preload = r.wins.find((w) => w.id === "preload")!;
+    expect(routeExpectedBytes(lazy, "/")).toBe(8500);
+    expect(routeExpectedBytes(lazy, "/dash")).toBe(2500);
+    expect(routeExpectedBytes(preload, "/")).toBe(0);
+    expect(expectedSavedBytes(preload)).toBe(0);
+    expect(safeSavings(r, "/")).toBe(8500 + 100);
+    expect(compareWinsForRoute(preload, lazy, "/")).toBeGreaterThan(0);
   });
 });

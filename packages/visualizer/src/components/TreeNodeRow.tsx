@@ -14,6 +14,9 @@ interface Props {
   hl?: { target: string; chain: string[] } | null;
   /** Nodes that are, or contain, the highlighted target (see `collectHitAncestors`). */
   hits?: ReadonlySet<TreeNode>;
+  /** File search: open every ancestor of a match. */
+  query?: string;
+  queryHits?: ReadonlySet<TreeNode>;
 }
 
 const MAX_CHILDREN = 100;
@@ -39,18 +42,27 @@ export function collectHitAncestors(root: TreeNode, hl: Props["hl"]): Set<TreeNo
   return out;
 }
 
-export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, hl, hits }: Props) {
+export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, hl, hits, query, queryHits }: Props) {
   const hasChildren = node.children.length > 0;
   const hasHit = !node.cycle && Boolean(hits?.has(node));
-  const [open, setOpen] = useState((depth < 2 && !node.cycle) || hasHit);
+  const q = query?.trim().toLowerCase() ?? "";
+  const selfMatch =
+    q.length > 0 &&
+    (node.label.toLowerCase().includes(q) || (node.path ?? node.id).toLowerCase().includes(q));
+  const expandForQuery = Boolean(q && queryHits?.has(node));
+  const [open, setOpen] = useState((depth < 2 && !node.cycle) || hasHit || expandForQuery);
   const [limit, setLimit] = useState(MAX_CHILDREN);
-  // Make sure a highlighted target past the page size is rendered.
+  // Make sure a highlighted target or search match past the page size is rendered.
   const hitIndex = hasHit && hits ? node.children.findIndex((c) => hits.has(c)) : -1;
-  const shown = Math.max(limit, hitIndex + 1);
+  let queryIndex = -1;
+  if (q && queryHits) {
+    for (let i = 0; i < node.children.length; i++) if (queryHits.has(node.children[i])) queryIndex = i;
+  }
+  const shown = Math.max(limit, hitIndex + 1, queryIndex + 1);
   // Auto-expand when a new highlight is selected, but let the user collapse it afterwards.
   useEffect(() => {
-    if (hasHit) setOpen(true);
-  }, [hasHit, hits]);
+    if (hasHit || expandForQuery) setOpen(true);
+  }, [hasHit, hits, expandForQuery]);
   const kind = hitKind(node, hl);
   const isOpen = open;
 
@@ -60,7 +72,7 @@ export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, 
   return (
     <li className="tree-node">
       <div
-        className={`tree-row${kind === "hit" ? " win-hit" : kind === "chain" ? " win-chain-hit" : ""}`}
+        className={`tree-row${kind === "hit" ? " win-hit" : selfMatch ? " search-hit" : kind === "chain" ? " win-chain-hit" : ""}`}
         style={{ paddingLeft: `${depth * 1.1}rem` }}>
         <span className="tree-name">
           <button
@@ -108,6 +120,8 @@ export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, 
               routeTotal={routeTotal}
               hl={hl}
               hits={hits}
+              query={query}
+              queryHits={queryHits}
             />
           ))}
           {node.children.length > shown ? (
