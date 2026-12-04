@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -9,12 +9,18 @@ export const DEFAULT_VISUALIZER_URL = "https://wimb-visualizer.vercel.app";
 export const MAX_INLINE_FRAGMENT = 200_000;
 
 /** Browsers that can fetch 127.0.0.1 from the hosted visualizer (Safari cannot). */
-const DARWIN_LOCALHOST_BROWSERS: { app: string; path: string }[] = [
+export const DARWIN_LOCALHOST_BROWSERS: { app: string; path: string }[] = [
   { app: "Google Chrome", path: "/Applications/Google Chrome.app" },
   { app: "Chromium", path: "/Applications/Chromium.app" },
   { app: "Firefox", path: "/Applications/Firefox.app" },
   { app: "Microsoft Edge", path: "/Applications/Microsoft Edge.app" },
 ];
+
+export type SpawnFn = (
+  command: string,
+  args: readonly string[],
+  options?: SpawnOptions,
+) => ChildProcess;
 
 export function buildPayload(projectRoot: string): Buffer {
   const dir = join(projectRoot, ".wimb");
@@ -29,8 +35,10 @@ export function buildPayload(projectRoot: string): Buffer {
   };
   const graph = read("bundle-graph.json");
   const wins = read("wins.json");
+  /** Optional baseline from `verify --init` / a prior run. Older visualizers ignore unknown keys. */
+  const winsPrev = read("wins.prev.json");
   if (!graph && !wins) throw new Error(`no .wimb/bundle-graph.json or .wimb/wins.json in ${projectRoot}; run \`wimb wins\` first`);
-  return gzipSync(JSON.stringify({ graph, wins }), { level: 9 });
+  return gzipSync(JSON.stringify({ graph, wins, ...(winsPrev !== undefined ? { winsPrev } : {}) }), { level: 9 });
 }
 
 export function inlineUrl(base: string, gz: Buffer): string | null {
@@ -38,13 +46,43 @@ export function inlineUrl(base: string, gz: Buffer): string | null {
   return frag.length <= MAX_INLINE_FRAGMENT ? `${base.replace(/\/$/, "")}/#d=${frag}` : null;
 }
 
-/** First installed macOS browser that can load `#src=http://127.0.0.1…` from the hosted page. */
-export function localhostCapableBrowser(): string | null {
-  if (process.platform !== "darwin") return null;
-  for (const b of DARWIN_LOCALHOST_BROWSERS) {
-    if (existsSync(b.path)) return b.app;
+/** First installed browser (on this platform) that can load `#src=http://127.0.0.1…` from the hosted page. */
+export function pickLocalhostCapableBrowser(
+  platform: NodeJS.Platform | string,
+  pathExists: (path: string) => boolean,
+  candidates: readonly { app: string; path: string }[] = DARWIN_LOCALHOST_BROWSERS,
+): string | null {
+  if (platform !== "darwin") return null;
+  for (const b of candidates) {
+    if (pathExists(b.path)) return b.app;
   }
   return null;
+}
+
+export function localhostCapableBrowser(
+  platform: NodeJS.Platform | string = process.platform,
+  pathExists: (path: string) => boolean = existsSync,
+): string | null {
+  return pickLocalhostCapableBrowser(platform, pathExists);
+}
+
+/** Pure: which command opens `url` (and which label to report). */
+export function browserLaunchCommand(
+  url: string,
+  opts: {
+    platform: NodeJS.Platform | string;
+    avoidSafari?: boolean;
+    capableApp?: string | null;
+  },
+): { cmd: string; args: string[]; how: string } {
+  if (opts.avoidSafari && opts.capableApp) {
+    return { cmd: "open", args: ["-a", opts.capableApp, url], how: opts.capableApp };
+  }
+  if (opts.platform === "darwin") return { cmd: "open", args: [url], how: "default" };
+  if (opts.platform === "win32") {
+    return { cmd: "cmd", args: ["/c", "start", "", url.replace(/&/g, "^&")], how: "default" };
+  }
+  return { cmd: "xdg-open", args: [url], how: "default" };
 }
 
 /**
@@ -52,49 +90,50 @@ export function localhostCapableBrowser(): string | null {
  * localhost `#src=` payload can load (Safari blocks that private-network fetch).
  * Returns which app was used, or "default" for the system opener.
  */
-export function launchBrowser(url: string, opts: { avoidSafari?: boolean } = {}): string {
-  let cmd: string;
-  let args: string[];
-  let how = "default";
-  if (opts.avoidSafari) {
-    const app = localhostCapableBrowser();
-    if (app) {
-      cmd = "open";
-      args = ["-a", app, url];
-      how = app;
-    } else {
-      cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-      args =
-        process.platform === "darwin" ? [url]
-        : process.platform === "win32" ? ["/c", "start", "", url.replace(/&/g, "^&")]
-        : [url];
-    }
-  } else if (process.platform === "darwin") {
-    cmd = "open";
-    args = [url];
-  } else if (process.platform === "win32") {
-    cmd = "cmd";
-    args = ["/c", "start", "", url.replace(/&/g, "^&")];
-  } else {
-    cmd = "xdg-open";
-    args = [url];
-  }
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+export function launchBrowser(
+  url: string,
+  opts: {
+    avoidSafari?: boolean;
+    platform?: NodeJS.Platform | string;
+    pathExists?: (path: string) => boolean;
+    spawn?: SpawnFn;
+  } = {},
+): string {
+  const platform = opts.platform ?? process.platform;
+  const pathExists = opts.pathExists ?? existsSync;
+  const capableApp = opts.avoidSafari ? pickLocalhostCapableBrowser(platform, pathExists) : null;
+  const { cmd, args, how } = browserLaunchCommand(url, {
+    platform,
+    avoidSafari: opts.avoidSafari,
+    capableApp,
+  });
+  const run = opts.spawn ?? spawn;
+  const child = run(cmd, args, { stdio: "ignore", detached: true });
   child.on("error", () => undefined);
   child.unref();
   return how;
 }
 
 /** Reveal a folder in the file manager (fallback when Safari cannot fetch localhost). */
-export function revealFolder(dir: string): void {
-  if (!existsSync(dir)) return;
-  const [cmd, args] =
-    process.platform === "darwin" ? ["open", [dir]]
-    : process.platform === "win32" ? ["explorer", [dir]]
-    : ["xdg-open", [dir]];
-  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+export function revealFolder(
+  dir: string,
+  opts: {
+    platform?: NodeJS.Platform | string;
+    pathExists?: (path: string) => boolean;
+    spawn?: SpawnFn;
+  } = {},
+): boolean {
+  const platform = opts.platform ?? process.platform;
+  const pathExists = opts.pathExists ?? existsSync;
+  if (!pathExists(dir)) return false;
+  const { cmd, args } = browserLaunchCommand(dir, { platform });
+  // revealFolder on win32 should use explorer for directories; keep dedicated mapping.
+  const win = platform === "win32" ? { cmd: "explorer", args: [dir] } : { cmd, args };
+  const run = opts.spawn ?? spawn;
+  const child = run(win.cmd, win.args, { stdio: "ignore", detached: true });
   child.on("error", () => undefined);
   child.unref();
+  return true;
 }
 
 /** Serve the payload once on 127.0.0.1 (CORS-open for the visualizer origin) and resolve when fetched or timed out. */
