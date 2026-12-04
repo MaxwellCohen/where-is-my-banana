@@ -153,7 +153,7 @@ export function VisualizerApp() {
           setSelected(sideBundle(p.graph, "client").routes[0]?.route ?? "/");
         }
         setWins(p.wins ?? null);
-        setPrevWins(null);
+        setPrevWins(p.winsPrev ?? null);
         setFromLink(true);
         // Drop the (possibly huge) data from the address bar once loaded.
         history.replaceState(null, "", window.location.pathname + window.location.search);

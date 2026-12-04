@@ -5,6 +5,8 @@ import { parseWinsReport, type WinsReport } from "./wins";
 export interface LaunchPayload {
   graph?: VizGraph;
   wins?: WinsReport;
+  /** Previous wins.json (from `wimb open` when `.wimb/wins.prev.json` exists). */
+  winsPrev?: WinsReport;
 }
 
 const MAX_SRC_PAYLOAD_BYTES = 200 * 1024 * 1024;
@@ -43,6 +45,7 @@ export function parseLaunchPayload(parsed: unknown): LaunchPayload {
   const out: LaunchPayload = {};
   if (p.graph !== undefined) out.graph = validateVizGraph(p.graph);
   if (p.wins !== undefined) out.wins = parseWinsReport(p.wins);
+  if (p.winsPrev !== undefined) out.winsPrev = parseWinsReport(p.winsPrev);
   if (!out.graph && !out.wins) throw new Error("Launch payload has neither graph nor wins");
   return out;
 }

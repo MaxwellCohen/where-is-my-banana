@@ -34,6 +34,14 @@ describe("open", () => {
     const d = url.split("#d=")[1];
     expect(JSON.parse(gunzipSync(Buffer.from(d, "base64url")).toString()).graph.schemaVersion).toBe(2);
   });
+  it("includes wins.prev.json when present for auto-compare", () => {
+    const root = project();
+    writeFileSync(join(root, ".wimb/wins.json"), JSON.stringify({ version: "2", routes: [], wins: [] }));
+    writeFileSync(join(root, ".wimb/wins.prev.json"), JSON.stringify({ version: "2", routes: [{ route: "/", firstLoadBytes: 1 }], wins: [] }));
+    const payload = JSON.parse(gunzipSync(buildPayload(root)).toString());
+    expect(payload.winsPrev.routes[0].firstLoadBytes).toBe(1);
+    expect(payload.wins.routes).toEqual([]);
+  });
   it("throws without data", () => {
     expect(() => buildPayload(mkdtempSync(join(tmpdir(), "wimb-empty-")))).toThrow(/wimb wins/);
   });

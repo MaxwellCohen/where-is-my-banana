@@ -35,8 +35,10 @@ export function buildPayload(projectRoot: string): Buffer {
   };
   const graph = read("bundle-graph.json");
   const wins = read("wins.json");
+  /** Optional baseline from `verify --init` / a prior run. Older visualizers ignore unknown keys. */
+  const winsPrev = read("wins.prev.json");
   if (!graph && !wins) throw new Error(`no .wimb/bundle-graph.json or .wimb/wins.json in ${projectRoot}; run \`wimb wins\` first`);
-  return gzipSync(JSON.stringify({ graph, wins }), { level: 9 });
+  return gzipSync(JSON.stringify({ graph, wins, ...(winsPrev !== undefined ? { winsPrev } : {}) }), { level: 9 });
 }
 
 export function inlineUrl(base: string, gz: Buffer): string | null {
