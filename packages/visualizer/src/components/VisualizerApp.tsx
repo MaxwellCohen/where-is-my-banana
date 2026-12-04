@@ -59,6 +59,7 @@ export function VisualizerApp() {
   const [fromLink, setFromLink] = useState(false);
   const [winId, setWinId] = useState<string | null>(null);
   const [onlyWins, setOnlyWins] = useState(false);
+  const [safeWinsOnly, setSafeWinsOnly] = useState(false);
   const [zoomId, setZoomId] = useState<string | null>(null);
   const [routeQuery, setRouteQuery] = useState("");
   const [fileQuery, setFileQuery] = useState("");
@@ -214,10 +215,10 @@ export function VisualizerApp() {
   }
 
   const routeWins = useMemo(() => winsForRoute(wins, selected), [wins, selected]);
-  const sortedWins = useMemo(
-    () => [...routeWins].sort((a, b) => compareWinsForRoute(a, b, selected)),
-    [routeWins, selected],
-  );
+  const sortedWins = useMemo(() => {
+    const list = safeWinsOnly ? routeWins.filter((w) => w.safety === "safe") : routeWins;
+    return [...list].sort((a, b) => compareWinsForRoute(a, b, selected));
+  }, [routeWins, selected, safeWinsOnly]);
   const activeWin = wins?.wins.find((w) => w.id === winId) ?? null;
   const hl = useMemo(
     () => (activeWin ? { target: activeWin.edge.imported, chain: activeWin.chain } : null),
@@ -249,6 +250,10 @@ export function VisualizerApp() {
     setSelected(next.route);
     setZoomId(null);
   }, [routeQuery, visibleRoutes, selected]);
+
+  useEffect(() => {
+    if (winId && !sortedWins.some((w) => w.id === winId)) setWinId(null);
+  }, [sortedWins, winId]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
 
@@ -426,6 +431,19 @@ export function VisualizerApp() {
             {wins ? (
               <>
                 <h2>Top wins{routeWins.length ? ` · ${selected}` : ""}</h2>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={safeWinsOnly}
+                    onChange={(e) => setSafeWinsOnly(e.target.checked)}
+                  />
+                  Safe only
+                </label>
+                {safeWinsOnly && routeWins.length > 0 ? (
+                  <p className="filter-count">
+                    {sortedWins.length} of {routeWins.length}
+                  </p>
+                ) : null}
                 <WinsPanel
                   wins={sortedWins}
                   route={selected}
