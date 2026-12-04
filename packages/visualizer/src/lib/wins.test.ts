@@ -3,6 +3,7 @@ import {
   compareWinsForRoute,
   editPrompt,
   expectedSavedBytes,
+  nextSafeWin,
   pathsMatch,
   normalizePath,
   parseWinsReport,
@@ -69,6 +70,18 @@ describe("parseWinsReport", () => {
     expect(() => parseWinsReport({ wins: [] })).toThrow(/WinsReport/);
     expect(() => parseWinsReport(null)).toThrow(/WinsReport/);
   });
+  it("keeps optional packages table", () => {
+    const r = parseWinsReport({
+      ...report([]),
+      packages: [
+        { package: "recharts", bytes: 8000, pct: 10, routes: 1, topImporter: "a.tsx" },
+        { package: "bad", bytes: -1 },
+      ],
+    });
+    expect(r.packages).toEqual([
+      { package: "recharts", bytes: 8000, pct: 10, routes: 1, topImporter: "a.tsx" },
+    ]);
+  });
 });
 
 describe("helpers", () => {
@@ -95,6 +108,20 @@ describe("helpers", () => {
     });
     // best of shared (400) + other (200) = 600, capped at first-load 500
     expect(safeSavings(r, "/")).toBe(500);
+  });
+
+  it("picks the next safe win and skips zero / failed ones", () => {
+    const r = parseWinsReport(
+      report([
+        win({ id: "review", safety: "needs-review", routes: { "/": 900 }, totalSavedBytes: 900 }),
+        win({ id: "failed", status: "failed-previously", routes: { "/": 800 }, totalSavedBytes: 800 }),
+        win({ id: "preload", predictedSavedBytes: 0, movesToPreloadedBytes: 100, routes: { "/": 100 }, totalSavedBytes: 100 }),
+        win({ id: "small", routes: { "/": 50 }, totalSavedBytes: 50 }),
+        win({ id: "big", routes: { "/": 200 }, totalSavedBytes: 200 }),
+      ]),
+    );
+    expect(nextSafeWin(r, "/")?.id).toBe("big");
+    expect(nextSafeWin(r, "/missing")).toBeNull();
   });
 });
 
