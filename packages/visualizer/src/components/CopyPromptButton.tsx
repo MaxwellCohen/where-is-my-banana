@@ -39,10 +39,18 @@ export function CopyPromptButton() {
 
   return (
     <>
-      <button type="button" className="copy-prompt-btn" onClick={() => void onCopy()}>
+      <button
+        type="button"
+        className="copy-prompt-btn"
+        aria-label="Copy agent prompt to clipboard"
+        aria-live="polite"
+        onClick={() => void onCopy()}
+      >
         {copied === "ok" ? "Copied!" : copied === "fail" ? "Copy failed" : "Copy prompt"}
       </button>
-      <pre className="prompt-text">{buildAgentPrompt(origin)}</pre>
+      <pre className="prompt-text" tabIndex={0} aria-label="Agent prompt">
+        {buildAgentPrompt(origin)}
+      </pre>
     </>
   );
 }

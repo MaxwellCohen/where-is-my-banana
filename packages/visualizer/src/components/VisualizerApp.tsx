@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { rankImporters } from "@/lib/importers";
 import { loadGraphFromFile } from "@/lib/load-graph";
 import { loadLaunchPayloadFromHash } from "@/lib/url-payload";
@@ -252,26 +252,28 @@ export function VisualizerApp() {
       wins && onlyWins ? bundle.routes.filter((r) => winsForRoute(wins, r.route).length > 0) : bundle.routes,
     [wins, onlyWins, bundle],
   );
+  const deferredRouteQuery = useDeferredValue(routeQuery);
+  const deferredFileQuery = useDeferredValue(fileQuery);
   const visibleRoutes = useMemo(
-    () => listedRoutes.filter((r) => includesQuery(r.route, routeQuery)),
-    [listedRoutes, routeQuery],
+    () => listedRoutes.filter((r) => includesQuery(r.route, deferredRouteQuery)),
+    [listedRoutes, deferredRouteQuery],
   );
   const shownImporters = useMemo(
-    () => importers.filter((row) => fileMatches(row.label, row.path, fileQuery)),
-    [importers, fileQuery],
+    () => importers.filter((row) => fileMatches(row.label, row.path, deferredFileQuery)),
+    [importers, deferredFileQuery],
   );
   const queryHits = useMemo(
-    () => (tree && fileQuery.trim() ? collectQueryHits(tree, fileQuery) : undefined),
-    [tree, fileQuery],
+    () => (tree && deferredFileQuery.trim() ? collectQueryHits(tree, deferredFileQuery) : undefined),
+    [tree, deferredFileQuery],
   );
 
   useEffect(() => {
-    if (!routeQuery.trim() || visibleRoutes.some((r) => r.route === selected)) return;
+    if (!deferredRouteQuery.trim() || visibleRoutes.some((r) => r.route === selected)) return;
     const next = visibleRoutes[0];
     if (!next) return;
     setSelected(next.route);
     setZoomId(null);
-  }, [routeQuery, visibleRoutes, selected]);
+  }, [deferredRouteQuery, visibleRoutes, selected]);
 
   useEffect(() => {
     if (winId && !sortedWins.some((w) => w.id === winId)) setWinId(null);
@@ -299,7 +301,10 @@ export function VisualizerApp() {
   }
 
   return (
-    <div className="shell">
+    <div className="shell" aria-busy={busy || undefined}>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <header className={graph ? "hero compact" : "hero"}>
         <p className="brand">Where Is My Banana</p>
         {graph ? null : <h1>Bundle forest</h1>}
@@ -307,13 +312,14 @@ export function VisualizerApp() {
           See which of <em>your</em> files pull the most into a route. Copy the agent prompt, build a
           forest locally, then open the JSON here — parsed in this browser only.
         </p>}
-        <div className="upload">
+        <div className="upload" role="group" aria-label="Load graph and wins">
           {graph ? null : <CopyPromptButton />}
           <label className="upload-btn" title="On macOS press Cmd+Shift+. in the dialog to show hidden folders">
             Open .wimb folder
             <input
               type="file"
               disabled={busy}
+              aria-label="Open .wimb folder"
               {...{ webkitdirectory: "" }}
               onChange={(e) => {
                 const input = e.currentTarget;
@@ -328,6 +334,7 @@ export function VisualizerApp() {
               type="file"
               accept=".jsonl,.gz,.json,.jsonl.gz"
               disabled={busy}
+              aria-label="Open bundle-graph.json"
               onChange={(e) => {
                 const input = e.currentTarget;
                 void onUpload(input.files?.[0] ?? null);
@@ -341,6 +348,7 @@ export function VisualizerApp() {
             <input
               type="file"
               accept=".json"
+              aria-label="Open wins.json"
               onChange={(e) => {
                 const input = e.currentTarget;
                 void onWins(input.files?.[0] ?? null);
@@ -357,6 +365,7 @@ export function VisualizerApp() {
               <input
                 type="file"
                 accept=".json"
+                aria-label="Open previous wins.json to compare"
                 onChange={(e) => {
                   const input = e.currentTarget;
                   void onPrevWins(input.files?.[0] ?? null);
@@ -365,10 +374,12 @@ export function VisualizerApp() {
               />
             </label>
           ) : null}
-          <span className="meta">
-            {graph
-              ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
-              : "waiting for a graph"}
+          <span className="meta" aria-live="polite">
+            {busy
+              ? "Parsing…"
+              : graph
+                ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
+                : "waiting for a graph"}
           </span>
         </div>
         {graph ? null : <p className="privacy">Nothing is uploaded or stored on the server. Graphs never leave your device.</p>}
@@ -433,14 +444,20 @@ export function VisualizerApp() {
       </header>
 
       {!graph ? (
-        <p className="empty empty-hero">
-          No graph loaded. Use <strong>Copy prompt</strong> in your editor, then{" "}
-          <strong>Open .wimb folder</strong> (or <strong>Open bundle-graph.json</strong>) to load <code>.wimb/bundle-graph.json</code>.
-        </p>
+        <main id="main" className="empty empty-hero" tabIndex={-1}>
+          <p>
+            No graph loaded. Use <strong>Copy prompt</strong> in your editor, then{" "}
+            <strong>Open .wimb folder</strong> (or <strong>Open bundle-graph.json</strong>) to load{" "}
+            <code>.wimb/bundle-graph.json</code>.
+          </p>
+          <p className="empty-hint">
+            After a fix loop, keep <code>wins.prev.json</code> next to <code>wins.json</code> and open the folder again to see what changed.
+          </p>
+        </main>
       ) : (
         <div className="layout">
-          <aside className="sidebar">
-            <h2>Routes</h2>
+          <aside className="sidebar" aria-label="Routes, wins, and hotspots">
+            <h2 id="routes-heading">Routes</h2>
             <input
               className="sidebar-search"
               type="search"
@@ -448,9 +465,10 @@ export function VisualizerApp() {
               value={routeQuery}
               onChange={(e) => setRouteQuery(e.target.value)}
               aria-label="Filter routes"
+              aria-controls="route-list"
             />
-            {routeQuery.trim() ? (
-              <p className="filter-count">
+            {deferredRouteQuery.trim() ? (
+              <p className="filter-count" aria-live="polite">
                 {visibleRoutes.length} of {listedRoutes.length}
               </p>
             ) : null}
@@ -465,15 +483,15 @@ export function VisualizerApp() {
               </label>
             ) : null}
             {visibleRoutes.length === 0 ? (
-              <p className="empty">No routes match.</p>
+              <p className="empty" role="status">No routes match.</p>
             ) : (
-            <ul className="route-list">
+            <ul className="route-list" id="route-list" aria-labelledby="routes-heading">
               {visibleRoutes.map((r) => (
                 <li key={r.route}>
                   <button
                     type="button"
                     className={r.route === selected ? "active" : undefined}
-                    aria-current={r.route === selected ? "true" : undefined}
+                    aria-current={r.route === selected ? "page" : undefined}
                     onClick={() => selectRoute(r.route)}
                   >
                     <span className="route-name">{r.route}</span>
@@ -540,6 +558,7 @@ export function VisualizerApp() {
                         type="button"
                         className="hotspot-jump"
                         title={`Show ${h.path} in the tree`}
+                        aria-label={`Show ${h.label} (${h.path}) in the tree`}
                         onClick={() => jumpToHotspot(h.path)}
                       >
                         <strong>{h.label}</strong>
@@ -554,7 +573,7 @@ export function VisualizerApp() {
             ) : null}
           </aside>
 
-          <main className="main">
+          <main className="main" id="main" tabIndex={-1} aria-label={`Route ${selected}`}>
             {wins ? (
               <div className="route-head">
                 <strong>{selected}</strong>
@@ -598,9 +617,13 @@ export function VisualizerApp() {
                   Sorted by <strong>pulls in</strong> — import-graph closure weight on{" "}
                   <code>{selected}</code> ({side}). Expand a row to see the heaviest modules that
                   file drags in.
-                  {fileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
+                  {deferredFileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
                 </p>
-                <ImporterTable rows={shownImporters} listKey={`${side}:${selected}`} />
+                {shownImporters.length === 0 ? (
+                  <p className="empty" role="status">No files match this filter.</p>
+                ) : (
+                  <ImporterTable rows={shownImporters} listKey={`${side}:${selected}`} />
+                )}
               </>
             ) : view === "ornaments" ? (
               <RouteGraph
@@ -645,25 +668,29 @@ export function VisualizerApp() {
                   <span>Routes</span>
                   <span>% of route</span>
                 </div>
-                {fileQuery.trim() ? (
-                  <p className="hint">
+                {deferredFileQuery.trim() ? (
+                  <p className="hint" role="status">
                     {queryHits?.matches ?? 0} match{(queryHits?.matches ?? 0) === 1 ? "" : "es"} in this route.
                   </p>
                 ) : null}
                 {tree ? (
-                  <ul className="forest">
-                    <TreeNodeRow
-                      node={tree}
-                      depth={0}
-                      routeTotal={routeTotal || 1}
-                      hl={hl}
-                      hits={hits}
-                      query={fileQuery}
-                      queryHits={queryHits?.nodes}
-                    />
-                  </ul>
+                  queryHits && queryHits.matches === 0 ? (
+                    <p className="empty" role="status">No modules match this search on {selected}.</p>
+                  ) : (
+                    <ul className="forest">
+                      <TreeNodeRow
+                        node={tree}
+                        depth={0}
+                        routeTotal={routeTotal || 1}
+                        hl={hl}
+                        hits={hits}
+                        query={deferredFileQuery}
+                        queryHits={queryHits?.nodes}
+                      />
+                    </ul>
+                  )
                 ) : (
-                  <p className="empty">No tree for this route on the {side} side.</p>
+                  <p className="empty" role="status">No tree for this route on the {side} side.</p>
                 )}
               </>
             )}

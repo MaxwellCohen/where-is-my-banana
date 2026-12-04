@@ -3,7 +3,8 @@
   --bg1: #171e1a;
   --bg2: #1f2923;
   --ink: #e8f0ea;
-  --muted: #9aafa0;
+  /* Kept light enough for ~4.5:1 on bg0 for secondary text. */
+  --muted: #b0c4b6;
   --accent: #c6f26d;
   --accent-dim: #6f8f3a;
   --warn: #f0b45a;
@@ -39,6 +40,33 @@ code {
   max-width: 1200px;
   margin: 0 auto;
   padding: 2rem 1.25rem 4rem;
+}
+
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -3rem;
+  z-index: 20;
+  padding: 0.45rem 0.75rem;
+  background: var(--accent);
+  color: #132016;
+  font-weight: 600;
+  border-radius: 0.35rem;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .hero {
@@ -173,9 +201,43 @@ code {
 }
 
 @media (max-width: 860px) {
+  .shell {
+    padding: 1rem 0.85rem 3rem;
+  }
+
   .layout {
     grid-template-columns: 1fr;
   }
+
+  .upload {
+    gap: 0.55rem;
+  }
+
+  .upload-btn,
+  .copy-prompt-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .toolbar {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.25rem;
+  }
+
+  .route-list {
+    max-height: 12rem;
+  }
+
+  .file-search {
+    max-width: none;
+  }
+}
+
+.empty-hint {
+  margin: 0.85rem 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
 }
 
 .sidebar,

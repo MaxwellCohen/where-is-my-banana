@@ -22,7 +22,7 @@ export function ComparePanel({ comparison, onClear }: Props) {
     <section className="compare-panel" aria-label="Comparison with previous wins">
       <div className="compare-head">
         <h2>Vs previous</h2>
-        <button type="button" className="compare-clear" onClick={onClear}>
+        <button type="button" className="compare-clear" onClick={onClear} aria-label="Clear previous wins comparison">
           Clear
         </button>
       </div>
