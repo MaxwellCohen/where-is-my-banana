@@ -9,6 +9,7 @@ import { formatBytes } from "@/lib/format";
 import { TreeNodeRow, collectHitAncestors } from "./TreeNodeRow";
 import { ImporterTable } from "./ImporterTable";
 import { CopyPromptButton } from "./CopyPromptButton";
+import { ComparePanel } from "./ComparePanel";
 import { WinsPanel } from "./WinsPanel";
 import { TreemapView } from "./charts/TreemapView";
 import { IcicleView } from "./charts/IcicleView";
@@ -16,6 +17,7 @@ import { SunburstView } from "./charts/SunburstView";
 import { RouteGraph } from "./charts/RouteGraph";
 import { RoutesChart } from "./charts/RoutesChart";
 import { findNode } from "@/lib/viz-layout";
+import { compareWins, deltaForRoute } from "@/lib/compare-wins";
 import { routeForModule } from "@/lib/hotspots";
 import { fileMatches, includesQuery } from "@/lib/search";
 import { collectQueryHits, walkTree } from "@/lib/tree-utils";
@@ -56,6 +58,7 @@ export function VisualizerApp() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [wins, setWins] = useState<WinsReport | null>(null);
+  const [prevWins, setPrevWins] = useState<WinsReport | null>(null);
   const [fromLink, setFromLink] = useState(false);
   const [winId, setWinId] = useState<string | null>(null);
   const [onlyWins, setOnlyWins] = useState(false);
@@ -67,6 +70,7 @@ export function VisualizerApp() {
   const uploadId = useRef(0);
   const launchRead = useRef(false);
   const winsId = useRef(0);
+  const prevWinsId = useRef(0);
 
   const bundle = useMemo(
     () => (graph ? sideBundle(graph, side) : { routes: [], trees: {} }),
@@ -149,6 +153,7 @@ export function VisualizerApp() {
           setSelected(sideBundle(p.graph, "client").routes[0]?.route ?? "/");
         }
         setWins(p.wins ?? null);
+        setPrevWins(null);
         setFromLink(true);
         // Drop the (possibly huge) data from the address bar once loaded.
         history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -173,6 +178,7 @@ export function VisualizerApp() {
       setZoomId(null);
       setWinId(null);
       setWins(null);
+      setPrevWins(null);
       setFromLink(false);
       setSelected(sideBundle(next, side).routes[0]?.route ?? "/");
     } catch (err) {
@@ -196,6 +202,8 @@ export function VisualizerApp() {
     await onUpload(graphFile);
     const winsFile = top("wins.json");
     if (winsFile) await onWins(winsFile);
+    const prevFile = top("wins.prev.json");
+    if (prevFile) await onPrevWins(prevFile);
   }
 
   async function onWins(file: File | null) {
@@ -210,6 +218,20 @@ export function VisualizerApp() {
       setWinId(null);
     } catch (err) {
       if (id !== winsId.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function onPrevWins(file: File | null) {
+    if (!file) return;
+    const id = ++prevWinsId.current;
+    setError(null);
+    try {
+      const next = await loadWinsFromFile(file);
+      if (id !== prevWinsId.current) return;
+      setPrevWins(next);
+    } catch (err) {
+      if (id !== prevWinsId.current) return;
       setError(err instanceof Error ? err.message : String(err));
     }
   }
@@ -256,8 +278,25 @@ export function VisualizerApp() {
   }, [sortedWins, winId]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
+  const comparison = useMemo(
+    () => (wins && prevWins ? compareWins(prevWins, wins) : null),
+    [wins, prevWins],
+  );
+  const deltaByRoute = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!comparison) return m;
+    for (const r of comparison.routes) m.set(r.route, r.delta);
+    return m;
+  }, [comparison]);
+  const selectedDelta = comparison ? deltaForRoute(comparison, selected) : undefined;
 
   const hasServer = (graph?.sides?.server.routes.length ?? 0) > 0;
+
+  function signedDelta(n: number): string {
+    const abs = formatBytes(Math.abs(n));
+    if (n === 0) return abs;
+    return `${n < 0 ? "−" : "+"}${abs}`;
+  }
 
   return (
     <div className="shell">
@@ -309,6 +348,23 @@ export function VisualizerApp() {
               }}
             />
           </label>
+          {wins ? (
+            <label
+              className="upload-btn upload-btn-secondary"
+              title="Usually .wimb/wins.prev.json from verify --init or a previous wins run"
+            >
+              {prevWins ? "Previous loaded" : "Compare previous…"}
+              <input
+                type="file"
+                accept=".json"
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  void onPrevWins(input.files?.[0] ?? null);
+                  input.value = "";
+                }}
+              />
+            </label>
+          ) : null}
           <span className="meta">
             {graph
               ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
@@ -421,12 +477,32 @@ export function VisualizerApp() {
                     onClick={() => selectRoute(r.route)}
                   >
                     <span className="route-name">{r.route}</span>
-                    <span className="route-bytes">{formatBytes(r.totalBytes)}</span>
+                    <span className="route-bytes">
+                      {formatBytes(r.totalBytes)}
+                      {deltaByRoute.has(r.route) ? (
+                        <span
+                          className={
+                            (deltaByRoute.get(r.route) ?? 0) < 0
+                              ? "route-delta down"
+                              : (deltaByRoute.get(r.route) ?? 0) > 0
+                                ? "route-delta up"
+                                : "route-delta"
+                          }
+                        >
+                          {" "}
+                          {signedDelta(deltaByRoute.get(r.route)!)}
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 </li>
               ))}
             </ul>
             )}
+
+            {comparison ? (
+              <ComparePanel comparison={comparison} onClear={() => setPrevWins(null)} />
+            ) : null}
 
             {wins ? (
               <>
@@ -485,6 +561,19 @@ export function VisualizerApp() {
                 <span>
                   first load: {flBytes !== undefined ? formatBytes(flBytes) : "n/a"}
                 </span>
+                {selectedDelta ? (
+                  <span
+                    className={
+                      selectedDelta.delta < 0
+                        ? "route-delta down"
+                        : selectedDelta.delta > 0
+                          ? "route-delta up"
+                          : "route-delta"
+                    }
+                  >
+                    vs previous: {signedDelta(selectedDelta.delta)}
+                  </span>
+                ) : null}
                 <span
                   className="save"
                   title="Predicted first-load drop from safe wins on this route. Same imported module counted once; capped at this route's first-load. A lazy import that only moves bytes into a preload counts as zero."

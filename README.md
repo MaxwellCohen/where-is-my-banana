@@ -33,6 +33,8 @@ npx @maxwellcohen/wimb open
 
 Small graphs travel gzip-compressed in the URL fragment (never sent to a server); larger ones are served once from `127.0.0.1` and fetched by the page. Use `--no-launch` to just print the URL. Safari blocks the localhost fetch: `wimb open` prefers Chrome/Firefox/Edge when the payload is too large to inline, and otherwise reveals the `.wimb` folder so you can use **Open .wimb folder** in the visualizer.
 
+In the visualizer, open a previous `wins.json` (or pick a `.wimb` folder that also has `wins.prev.json`) to see per-route first-load deltas and which wins were resolved or newly introduced — the same progress view as `wimb wins --compare`.
+
 Track progress between runs:
 
 ```bash
