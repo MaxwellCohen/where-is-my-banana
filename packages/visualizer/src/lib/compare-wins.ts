@@ -37,3 +37,22 @@ export function compareWins(before: WinsReport, after: WinsReport): WinsComparis
 export function deltaForRoute(cmp: WinsComparison | null, route: string): RouteDelta | undefined {
   return cmp?.routes.find((r) => r.route === route);
 }
+
+/** Biggest absolute first-load movers first (wins and regressions). */
+export function routesByImpact(cmp: WinsComparison, limit = 8): RouteDelta[] {
+  return [...cmp.routes]
+    .sort(
+      (a, b) =>
+        Math.abs(b.delta) - Math.abs(a.delta) ||
+        a.delta - b.delta ||
+        a.route.localeCompare(b.route),
+    )
+    .slice(0, Math.max(0, limit));
+}
+
+/** Sort key for the route sidebar when comparing: improved (negative) first, then regressions. */
+export function compareRouteDelta(a: number | undefined, b: number | undefined): number {
+  const da = a ?? 0;
+  const db = b ?? 0;
+  return da - db;
+}
