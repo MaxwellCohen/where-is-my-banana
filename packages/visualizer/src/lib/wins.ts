@@ -177,10 +177,23 @@ export function winsForRoute(report: WinsReport | null, route: string): Win[] {
   return report ? report.wins.filter((w) => route in w.routes) : [];
 }
 
+/**
+ * Predicted first-load drop from safe wins on this route.
+ * Cuts into the same imported module cannot stack (keep the best), and the
+ * total cannot exceed the route's first-load bytes.
+ */
 export function safeSavings(report: WinsReport | null, route: string): number {
-  return winsForRoute(report, route)
-    .filter((w) => w.safety === "safe")
-    .reduce((s, w) => s + routeExpectedBytes(w, route), 0);
+  const safe = winsForRoute(report, route).filter((w) => w.safety === "safe");
+  const bestByImport = new Map<string, number>();
+  for (const w of safe) {
+    const key = normalizePath(w.edge.imported) || w.edge.imported;
+    const n = routeExpectedBytes(w, route);
+    bestByImport.set(key, Math.max(bestByImport.get(key) ?? 0, n));
+  }
+  let sum = 0;
+  for (const n of bestByImport.values()) sum += n;
+  const cap = firstLoadBytes(report, route);
+  return cap === undefined ? sum : Math.min(sum, cap);
 }
 
 export function firstLoadBytes(report: WinsReport | null, route: string): number | undefined {

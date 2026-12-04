@@ -487,7 +487,7 @@ export function VisualizerApp() {
                 </span>
                 <span
                   className="save"
-                  title="Predicted first-load drop from safe wins on this route. A lazy import that only moves bytes into a preload counts as zero."
+                  title="Predicted first-load drop from safe wins on this route. Same imported module counted once; capped at this route's first-load. A lazy import that only moves bytes into a preload counts as zero."
                 >
                   safe savings available: {formatBytes(saveBytes)}
                 </span>
