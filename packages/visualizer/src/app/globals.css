@@ -272,12 +272,28 @@ input:focus-visible {
 }
 
 .hotspots li {
+  border-bottom: 1px solid var(--line);
+  font-size: 0.88rem;
+}
+
+.hotspot-jump {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  padding: 0.45rem 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 0.88rem;
+  width: 100%;
+  padding: 0.45rem 0.35rem;
+  margin: 0;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hotspot-jump:hover {
+  background: var(--bg2);
 }
 
 .hotspots span {

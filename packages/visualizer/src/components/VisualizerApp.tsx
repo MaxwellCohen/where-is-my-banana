@@ -16,6 +16,7 @@ import { SunburstView } from "./charts/SunburstView";
 import { RouteGraph } from "./charts/RouteGraph";
 import { RoutesChart } from "./charts/RoutesChart";
 import { findNode } from "@/lib/viz-layout";
+import { routeForModule } from "@/lib/hotspots";
 import { fileMatches, includesQuery } from "@/lib/search";
 import { collectQueryHits, walkTree } from "@/lib/tree-utils";
 import {
@@ -112,6 +113,16 @@ export function VisualizerApp() {
   function selectRoute(route: string) {
     setSelected(route);
     setZoomId(null);
+  }
+
+  /** Open the tree on the module from a shared hotspot. */
+  function jumpToHotspot(path: string) {
+    const route = routeForModule(path, selected, bundle.routes, bundle.trees);
+    setSelected(route);
+    setZoomId(null);
+    setWinId(null);
+    setView("tree");
+    setFileQuery(path);
   }
 
   function switchSide(next: BundleSide) {
@@ -431,10 +442,17 @@ export function VisualizerApp() {
                 <ul className="hotspots">
                   {sharedHotspots.map((h) => (
                     <li key={h.path}>
-                      <strong>{h.label}</strong>
-                      <span>
-                        {formatBytes(h.maxBytes)} · {h.routeCount} routes
-                      </span>
+                      <button
+                        type="button"
+                        className="hotspot-jump"
+                        title={`Show ${h.path} in the tree`}
+                        onClick={() => jumpToHotspot(h.path)}
+                      >
+                        <strong>{h.label}</strong>
+                        <span>
+                          {formatBytes(h.maxBytes)} · {h.routeCount} routes
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>
