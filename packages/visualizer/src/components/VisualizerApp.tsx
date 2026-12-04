@@ -511,7 +511,7 @@ export function VisualizerApp() {
                   file drags in.
                   {fileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
                 </p>
-                <ImporterTable rows={shownImporters} />
+                <ImporterTable rows={shownImporters} listKey={`${side}:${selected}`} />
               </>
             ) : view === "ornaments" ? (
               <RouteGraph

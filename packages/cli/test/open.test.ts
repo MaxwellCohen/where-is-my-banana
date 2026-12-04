@@ -22,6 +22,12 @@ describe("open", () => {
   it("throws without data", () => {
     expect(() => buildPayload(mkdtempSync(join(tmpdir(), "wimb-empty-")))).toThrow(/wimb wins/);
   });
+  it("throws a clear error when wins.json is not JSON", () => {
+    const root = mkdtempSync(join(tmpdir(), "wimb-bad-"));
+    mkdirSync(join(root, ".wimb"));
+    writeFileSync(join(root, ".wimb/wins.json"), "{not-json");
+    expect(() => buildPayload(root)).toThrow(/cannot parse/);
+  });
   it("serves once with CORS", async () => {
     const gz = buildPayload(project());
     await serveOnce(gz, "https://x.test", async (url) => {

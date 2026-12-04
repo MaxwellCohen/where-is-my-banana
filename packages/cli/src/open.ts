@@ -20,7 +20,12 @@ export function buildPayload(projectRoot: string): Buffer {
   const dir = join(projectRoot, ".wimb");
   const read = (name: string): unknown => {
     const file = join(dir, name);
-    return existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : undefined;
+    if (!existsSync(file)) return undefined;
+    try {
+      return JSON.parse(readFileSync(file, "utf-8"));
+    } catch (e) {
+      throw new Error(`cannot parse ${file}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const graph = read("bundle-graph.json");
   const wins = read("wins.json");

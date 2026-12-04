@@ -124,8 +124,14 @@ export function WinsPanel({
                   <p>{w.edit.summary}</p>
                   {w.edit.originalImport || w.edit.replacementImport ? (
                     <pre className="win-diff">
-                      {w.edit.originalImport ? `- ${w.edit.originalImport}\n` : ""}
-                      {w.edit.replacementImport ? `+ ${w.edit.replacementImport}` : ""}
+                      {[
+                        ...(w.edit.originalImport
+                          ? w.edit.originalImport.split("\n").map((l) => `- ${l}`)
+                          : []),
+                        ...(w.edit.replacementImport
+                          ? w.edit.replacementImport.split("\n").map((l) => `+ ${l}`)
+                          : []),
+                      ].join("\n")}
                     </pre>
                   ) : null}
                   {w.edit.steps.length ? (

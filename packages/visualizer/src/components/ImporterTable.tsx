@@ -14,6 +14,8 @@ import { DepInfoBadges, ImporterInfoBadges } from "./Badges";
 
 interface Props {
   rows: ImporterRow[];
+  /** When this changes (e.g. selected route), reset expand + scroll. Not on every filter keystroke. */
+  listKey?: string;
 }
 
 function ImporterRowView({
@@ -77,7 +79,7 @@ function ImporterRowView({
   );
 }
 
-export function ImporterTable({ rows }: Props) {
+export function ImporterTable({ rows, listKey = "" }: Props) {
   const [open, setOpen] = useState<string | null>(rows[0]?.path ?? null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(600);
@@ -87,7 +89,8 @@ export function ImporterTable({ rows }: Props) {
     setOpen(rows[0]?.path ?? null);
     setScrollTop(0);
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [rows]);
+    // Intentionally keyed by listKey (route/side), not `rows`, so filtering does not collapse the open row.
+  }, [listKey]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -97,13 +100,20 @@ export function ImporterTable({ rows }: Props) {
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(el);
     return () => ro?.disconnect();
-  }, [rows.length]);
+  }, [rows.length, listKey]);
+
+  // Drop a stale expand target when the filtered list no longer contains it.
+  useEffect(() => {
+    if (open && !rows.some((r) => r.path === open)) setOpen(null);
+  }, [rows, open]);
 
   const openIndex = useMemo(
     () => (open ? rows.findIndex((r) => r.path === open) : -1),
     [rows, open],
   );
-  const windowed = rows.length >= IMPORTER_VIRTUALIZE_AFTER;
+  const openHasDeps = openIndex >= 0 && (rows[openIndex]?.topDeps?.length ?? 0) > 0;
+  // Expanded rows have variable height; fixed-row windowing would jump. Fall back while open.
+  const windowed = rows.length >= IMPORTER_VIRTUALIZE_AFTER && !openHasDeps;
   const range = windowed
     ? virtualRange(rows.length, scrollTop, viewport, IMPORTER_ROW_HEIGHT, IMPORTER_OVERSCAN, openIndex)
     : { start: 0, end: rows.length, offset: 0, height: 0 };
