@@ -8,6 +8,14 @@ export const DEFAULT_VISUALIZER_URL = "https://wimb-visualizer.vercel.app";
 /** Above this many fragment chars, serve the payload from localhost instead of inlining it. */
 export const MAX_INLINE_FRAGMENT = 200_000;
 
+/** Browsers that can fetch 127.0.0.1 from the hosted visualizer (Safari cannot). */
+const DARWIN_LOCALHOST_BROWSERS: { app: string; path: string }[] = [
+  { app: "Google Chrome", path: "/Applications/Google Chrome.app" },
+  { app: "Chromium", path: "/Applications/Chromium.app" },
+  { app: "Firefox", path: "/Applications/Firefox.app" },
+  { app: "Microsoft Edge", path: "/Applications/Microsoft Edge.app" },
+];
+
 export function buildPayload(projectRoot: string): Buffer {
   const dir = join(projectRoot, ".wimb");
   const read = (name: string): unknown => {
@@ -25,11 +33,60 @@ export function inlineUrl(base: string, gz: Buffer): string | null {
   return frag.length <= MAX_INLINE_FRAGMENT ? `${base.replace(/\/$/, "")}/#d=${frag}` : null;
 }
 
-export function launchBrowser(url: string): void {
+/** First installed macOS browser that can load `#src=http://127.0.0.1…` from the hosted page. */
+export function localhostCapableBrowser(): string | null {
+  if (process.platform !== "darwin") return null;
+  for (const b of DARWIN_LOCALHOST_BROWSERS) {
+    if (existsSync(b.path)) return b.app;
+  }
+  return null;
+}
+
+/**
+ * Open `url` in a browser. With `avoidSafari`, prefer Chrome/Firefox/Edge on macOS so a
+ * localhost `#src=` payload can load (Safari blocks that private-network fetch).
+ * Returns which app was used, or "default" for the system opener.
+ */
+export function launchBrowser(url: string, opts: { avoidSafari?: boolean } = {}): string {
+  let cmd: string;
+  let args: string[];
+  let how = "default";
+  if (opts.avoidSafari) {
+    const app = localhostCapableBrowser();
+    if (app) {
+      cmd = "open";
+      args = ["-a", app, url];
+      how = app;
+    } else {
+      cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+      args =
+        process.platform === "darwin" ? [url]
+        : process.platform === "win32" ? ["/c", "start", "", url.replace(/&/g, "^&")]
+        : [url];
+    }
+  } else if (process.platform === "darwin") {
+    cmd = "open";
+    args = [url];
+  } else if (process.platform === "win32") {
+    cmd = "cmd";
+    args = ["/c", "start", "", url.replace(/&/g, "^&")];
+  } else {
+    cmd = "xdg-open";
+    args = [url];
+  }
+  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+  child.on("error", () => undefined);
+  child.unref();
+  return how;
+}
+
+/** Reveal a folder in the file manager (fallback when Safari cannot fetch localhost). */
+export function revealFolder(dir: string): void {
+  if (!existsSync(dir)) return;
   const [cmd, args] =
-    process.platform === "darwin" ? ["open", [url]]
-    : process.platform === "win32" ? ["cmd", ["/c", "start", "", url.replace(/&/g, "^&")]]
-    : ["xdg-open", [url]];
+    process.platform === "darwin" ? ["open", [dir]]
+    : process.platform === "win32" ? ["explorer", [dir]]
+    : ["xdg-open", [dir]];
   const child = spawn(cmd, args, { stdio: "ignore", detached: true });
   child.on("error", () => undefined);
   child.unref();

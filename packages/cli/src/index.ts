@@ -14,7 +14,7 @@ import { makeBaseline, readBaseline, writeBaseline } from "./audit/baseline.js";
 import { runLive, writeLive, formatTerminal } from "./live/index.js";
 import { DEFAULT_UA, MOBILE_UA } from "./live/net.js";
 import { loadConfig } from "./config.js";
-import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, serveOnce } from "./open.js";
+import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, revealFolder, serveOnce } from "./open.js";
 import { runWins, runNextAnalyze, loadGraph } from "./wins/index.js";
 import { formatWhy, whyReport } from "./why/index.js";
 import { buildRouteGraph, type RouteGraph } from "./wins/reach.js";
@@ -551,9 +551,20 @@ const openCommand = defineCommand({
         if (args.launch !== false) launchBrowser(inline);
         return;
       }
+      const projectRoot = resolve(args.cwd);
       await serveOnce(gz, args.url, (url) => {
         console.log(`wimb: serving data on localhost until the page loads it (2 min max)\nwimb: ${url}`);
-        if (args.launch !== false) launchBrowser(url);
+        if (args.launch === false) return;
+        // Safari blocks fetching 127.0.0.1 from the hosted visualizer; prefer Chrome/Firefox/Edge.
+        const how = launchBrowser(url, { avoidSafari: true });
+        if (how === "default") {
+          console.error(
+            "wimb: Safari cannot fetch the localhost payload. Install Chrome or Firefox, or use Open .wimb folder in the visualizer.",
+          );
+          revealFolder(join(projectRoot, ".wimb"));
+        } else {
+          console.error(`wimb: opened in ${how} (Safari blocks the localhost fetch)`);
+        }
       });
     } catch (err) {
       fail(err);

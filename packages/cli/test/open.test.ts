@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildPayload, inlineUrl, serveOnce } from "../src/open.js";
+import { buildPayload, inlineUrl, localhostCapableBrowser, serveOnce } from "../src/open.js";
 
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), "wimb-open-"));
@@ -30,5 +30,10 @@ describe("open", () => {
       expect(res.headers.get("access-control-allow-origin")).toBe("https://x.test");
       expect(Buffer.from(await res.arrayBuffer()).equals(gz)).toBe(true);
     });
+  });
+  it("reports a localhost-capable browser only on macOS when one is installed", () => {
+    const app = localhostCapableBrowser();
+    if (process.platform !== "darwin") expect(app).toBeNull();
+    else expect(app === null || typeof app === "string").toBe(true);
   });
 });
