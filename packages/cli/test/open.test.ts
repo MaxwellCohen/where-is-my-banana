@@ -1,15 +1,30 @@
 import { gunzipSync } from "node:zlib";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { buildPayload, inlineUrl, localhostCapableBrowser, serveOnce } from "../src/open.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  browserLaunchCommand,
+  buildPayload,
+  inlineUrl,
+  launchBrowser,
+  pickLocalhostCapableBrowser,
+  revealFolder,
+  serveOnce,
+} from "../src/open.js";
 
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), "wimb-open-"));
   mkdirSync(join(root, ".wimb"));
   writeFileSync(join(root, ".wimb/bundle-graph.json"), JSON.stringify({ schemaVersion: 2, routes: [], trees: {} }));
   return root;
+}
+
+function fakeChild() {
+  const child = new EventEmitter() as EventEmitter & { unref: () => void };
+  child.unref = vi.fn();
+  return child;
 }
 
 describe("open", () => {
@@ -37,9 +52,73 @@ describe("open", () => {
       expect(Buffer.from(await res.arrayBuffer()).equals(gz)).toBe(true);
     });
   });
-  it("reports a localhost-capable browser only on macOS when one is installed", () => {
-    const app = localhostCapableBrowser();
-    if (process.platform !== "darwin") expect(app).toBeNull();
-    else expect(app === null || typeof app === "string").toBe(true);
+});
+
+describe("pickLocalhostCapableBrowser", () => {
+  it("returns null off macOS even when a browser path exists", () => {
+    expect(pickLocalhostCapableBrowser("linux", () => true)).toBeNull();
+    expect(pickLocalhostCapableBrowser("win32", () => true)).toBeNull();
+  });
+  it("returns the first installed darwin browser", () => {
+    const exists = (p: string) => p.includes("Firefox");
+    expect(pickLocalhostCapableBrowser("darwin", exists)).toBe("Firefox");
+  });
+  it("returns null on darwin when none are installed", () => {
+    expect(pickLocalhostCapableBrowser("darwin", () => false)).toBeNull();
+  });
+});
+
+describe("browserLaunchCommand / launchBrowser", () => {
+  it("uses open -a when avoidSafari and a capable app are set", () => {
+    expect(browserLaunchCommand("https://x/#src=1", { platform: "darwin", avoidSafari: true, capableApp: "Firefox" })).toEqual({
+      cmd: "open",
+      args: ["-a", "Firefox", "https://x/#src=1"],
+      how: "Firefox",
+    });
+  });
+  it("falls back to the platform default when avoidSafari has no capable app", () => {
+    expect(browserLaunchCommand("https://x", { platform: "darwin", avoidSafari: true, capableApp: null }).how).toBe("default");
+    expect(browserLaunchCommand("https://x", { platform: "linux" })).toEqual({ cmd: "xdg-open", args: ["https://x"], how: "default" });
+    expect(browserLaunchCommand("https://x&y=1", { platform: "win32" }).args).toEqual(["/c", "start", "", "https://x^&y=1"]);
+  });
+  it("spawns the chosen browser and reports how", () => {
+    const spawned: { cmd: string; args: string[] }[] = [];
+    const spawn = ((cmd: string, args: string[]) => {
+      spawned.push({ cmd, args });
+      return fakeChild();
+    }) as unknown as typeof import("node:child_process").spawn;
+    expect(
+      launchBrowser("https://viz/#src=1", {
+        avoidSafari: true,
+        platform: "darwin",
+        pathExists: (p) => p.includes("Google Chrome"),
+        spawn,
+      }),
+    ).toBe("Google Chrome");
+    expect(spawned[0]).toEqual({ cmd: "open", args: ["-a", "Google Chrome", "https://viz/#src=1"] });
+  });
+  it("spawns the system opener when Safari cannot be avoided", () => {
+    const spawned: { cmd: string; args: string[] }[] = [];
+    const spawn = ((cmd: string, args: string[]) => {
+      spawned.push({ cmd, args });
+      return fakeChild();
+    }) as unknown as typeof import("node:child_process").spawn;
+    expect(launchBrowser("https://viz", { avoidSafari: true, platform: "darwin", pathExists: () => false, spawn })).toBe("default");
+    expect(spawned[0]).toEqual({ cmd: "open", args: ["https://viz"] });
+    expect(launchBrowser("https://viz", { platform: "linux", spawn })).toBe("default");
+    expect(spawned[1]).toEqual({ cmd: "xdg-open", args: ["https://viz"] });
+  });
+  it("reveals a folder with the platform file manager", () => {
+    const spawned: { cmd: string; args: string[] }[] = [];
+    const spawn = ((cmd: string, args: string[]) => {
+      spawned.push({ cmd, args });
+      return fakeChild();
+    }) as unknown as typeof import("node:child_process").spawn;
+    expect(revealFolder("/tmp/wimb", { platform: "darwin", pathExists: () => true, spawn })).toBe(true);
+    expect(spawned[0]).toEqual({ cmd: "open", args: ["/tmp/wimb"] });
+    expect(revealFolder("C:\\wimb", { platform: "win32", pathExists: () => true, spawn })).toBe(true);
+    expect(spawned[1]).toEqual({ cmd: "explorer", args: ["C:\\wimb"] });
+    expect(revealFolder("/missing", { pathExists: () => false, spawn })).toBe(false);
+    expect(spawned).toHaveLength(2);
   });
 });
