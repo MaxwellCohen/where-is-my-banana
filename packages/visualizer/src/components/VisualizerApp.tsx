@@ -10,6 +10,8 @@ import { TreeNodeRow, collectHitAncestors } from "./TreeNodeRow";
 import { ImporterTable } from "./ImporterTable";
 import { CopyPromptButton } from "./CopyPromptButton";
 import { ComparePanel } from "./ComparePanel";
+import { NextWinCard } from "./NextWinCard";
+import { PackagesPanel } from "./PackagesPanel";
 import { WinsPanel } from "./WinsPanel";
 import { TreemapView } from "./charts/TreemapView";
 import { IcicleView } from "./charts/IcicleView";
@@ -17,20 +19,24 @@ import { SunburstView } from "./charts/SunburstView";
 import { RouteGraph } from "./charts/RouteGraph";
 import { RoutesChart } from "./charts/RoutesChart";
 import { findNode } from "@/lib/viz-layout";
-import { compareWins, deltaForRoute } from "@/lib/compare-wins";
+import { compareRouteDelta, compareWins, deltaForRoute } from "@/lib/compare-wins";
 import { routeForModule } from "@/lib/hotspots";
+import { resolvePackages, type PackageRow } from "@/lib/packages";
 import { fileMatches, includesQuery } from "@/lib/search";
 import { collectQueryHits, walkTree } from "@/lib/tree-utils";
 import {
   compareWinsForRoute,
   firstLoadBytes,
   loadWinsFromFile,
+  nextSafeWin,
   safeSavings,
   winsForRoute,
+  type Win,
   type WinsReport,
 } from "@/lib/wins";
 
 type ViewMode = "importers" | "tree" | "treemap" | "icicle" | "sunburst" | "ornaments" | "routes";
+type RouteSort = "size" | "delta";
 
 const VIEWS: { id: ViewMode; label: string }[] = [
   { id: "importers", label: "Sorted files" },
@@ -66,6 +72,7 @@ export function VisualizerApp() {
   const [zoomId, setZoomId] = useState<string | null>(null);
   const [routeQuery, setRouteQuery] = useState("");
   const [fileQuery, setFileQuery] = useState("");
+  const [routeSort, setRouteSort] = useState<RouteSort>("size");
 
   const uploadId = useRef(0);
   const launchRead = useRef(false);
@@ -128,6 +135,28 @@ export function VisualizerApp() {
     setWinId(null);
     setView("tree");
     setFileQuery(path);
+  }
+
+  /** Focus a win from compare (resolved may only exist in the previous report). */
+  function focusWin(w: Win) {
+    const bestRoute =
+      Object.entries(w.routes).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ??
+      selected;
+    selectRoute(bestRoute);
+    setFileQuery(w.edge.imported);
+    setView("tree");
+    if (wins?.wins.some((x) => x.id === w.id)) setWinId(w.id);
+    else setWinId(null);
+  }
+
+  function jumpToPackage(pkg: PackageRow) {
+    const target = pkg.topImporter ?? `node_modules/${pkg.package}`;
+    const route = routeForModule(target, selected, bundle.routes, bundle.trees);
+    selectRoute(route);
+    setWinId(null);
+    setView(pkg.topImporter ? "importers" : "tree");
+    setFileQuery(pkg.topImporter ?? pkg.package);
+    setAppOnly(false);
   }
 
   function switchSide(next: BundleSide) {
@@ -254,10 +283,32 @@ export function VisualizerApp() {
   );
   const deferredRouteQuery = useDeferredValue(routeQuery);
   const deferredFileQuery = useDeferredValue(fileQuery);
-  const visibleRoutes = useMemo(
-    () => listedRoutes.filter((r) => includesQuery(r.route, deferredRouteQuery)),
-    [listedRoutes, deferredRouteQuery],
+  const packageRows = useMemo(
+    () => resolvePackages(wins?.packages, bundle.routes, bundle.trees),
+    [wins?.packages, bundle.routes, bundle.trees],
   );
+  const comparison = useMemo(
+    () => (wins && prevWins ? compareWins(prevWins, wins) : null),
+    [wins, prevWins],
+  );
+  const deltaByRoute = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!comparison) return m;
+    for (const r of comparison.routes) m.set(r.route, r.delta);
+    return m;
+  }, [comparison]);
+  const visibleRoutes = useMemo(() => {
+    const filtered = listedRoutes.filter((r) => includesQuery(r.route, deferredRouteQuery));
+    if (routeSort === "delta" && comparison) {
+      return [...filtered].sort(
+        (a, b) =>
+          compareRouteDelta(deltaByRoute.get(a.route), deltaByRoute.get(b.route)) ||
+          b.totalBytes - a.totalBytes ||
+          a.route.localeCompare(b.route),
+      );
+    }
+    return filtered;
+  }, [listedRoutes, deferredRouteQuery, routeSort, comparison, deltaByRoute]);
   const shownImporters = useMemo(
     () => importers.filter((row) => fileMatches(row.label, row.path, deferredFileQuery)),
     [importers, deferredFileQuery],
@@ -266,6 +317,7 @@ export function VisualizerApp() {
     () => (tree && deferredFileQuery.trim() ? collectQueryHits(tree, deferredFileQuery) : undefined),
     [tree, deferredFileQuery],
   );
+  const recommended = useMemo(() => nextSafeWin(wins, selected), [wins, selected]);
 
   useEffect(() => {
     if (!deferredRouteQuery.trim() || visibleRoutes.some((r) => r.route === selected)) return;
@@ -280,16 +332,6 @@ export function VisualizerApp() {
   }, [sortedWins, winId]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
-  const comparison = useMemo(
-    () => (wins && prevWins ? compareWins(prevWins, wins) : null),
-    [wins, prevWins],
-  );
-  const deltaByRoute = useMemo(() => {
-    const m = new Map<string, number>();
-    if (!comparison) return m;
-    for (const r of comparison.routes) m.set(r.route, r.delta);
-    return m;
-  }, [comparison]);
   const selectedDelta = comparison ? deltaForRoute(comparison, selected) : undefined;
 
   const hasServer = (graph?.sides?.server.routes.length ?? 0) > 0;
@@ -482,6 +524,26 @@ export function VisualizerApp() {
                 Only routes with wins
               </label>
             ) : null}
+            {comparison ? (
+              <div className="seg route-sort" role="group" aria-label="Sort routes">
+                <button
+                  type="button"
+                  className={routeSort === "size" ? "active" : undefined}
+                  aria-pressed={routeSort === "size"}
+                  onClick={() => setRouteSort("size")}
+                >
+                  By size
+                </button>
+                <button
+                  type="button"
+                  className={routeSort === "delta" ? "active" : undefined}
+                  aria-pressed={routeSort === "delta"}
+                  onClick={() => setRouteSort("delta")}
+                >
+                  By delta
+                </button>
+              </div>
+            ) : null}
             {visibleRoutes.length === 0 ? (
               <p className="empty" role="status">No routes match.</p>
             ) : (
@@ -519,12 +581,29 @@ export function VisualizerApp() {
             )}
 
             {comparison ? (
-              <ComparePanel comparison={comparison} onClear={() => setPrevWins(null)} />
+              <ComparePanel
+                comparison={comparison}
+                onSelectWin={focusWin}
+                onSelectRoute={selectRoute}
+                onClear={() => setPrevWins(null)}
+              />
             ) : null}
 
             {wins ? (
               <>
                 <h2>Top wins{routeWins.length ? ` · ${selected}` : ""}</h2>
+                {recommended ? (
+                  <NextWinCard
+                    win={recommended}
+                    route={selected}
+                    selected={winId === recommended.id}
+                    onSelect={() => {
+                      setWinId(recommended.id);
+                      setFileQuery(recommended.edge.imported);
+                      setView("tree");
+                    }}
+                  />
+                ) : null}
                 <label className="check">
                   <input
                     type="checkbox"
@@ -545,6 +624,16 @@ export function VisualizerApp() {
                   selectedId={winId}
                   onSelect={setWinId}
                 />
+              </>
+            ) : null}
+
+            {packageRows.length > 0 ? (
+              <>
+                <h2>Packages</h2>
+                <p className="hint package-hint">
+                  Heaviest node_modules in client first-load. Click to jump to the top importer.
+                </p>
+                <PackagesPanel packages={packageRows.slice(0, 12)} onSelectPackage={jumpToPackage} />
               </>
             ) : null}
 
