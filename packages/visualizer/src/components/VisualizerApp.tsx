@@ -585,7 +585,10 @@ export function VisualizerApp() {
                 comparison={comparison}
                 onSelectWin={focusWin}
                 onSelectRoute={selectRoute}
-                onClear={() => setPrevWins(null)}
+                onClear={() => {
+                  setPrevWins(null);
+                  setRouteSort("size");
+                }}
               />
             ) : null}
 

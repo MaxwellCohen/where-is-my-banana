@@ -52,7 +52,8 @@ export function packagesFromTrees(
     const root = trees[r.route];
     if (!root) continue;
     const perPkg = new Map<string, { bytes: number; importers: Map<string, number> }>();
-    const visit = (node: TreeNode, ancestors: TreeNode[]) => {
+    const ancestors: TreeNode[] = [];
+    const visit = (node: TreeNode) => {
       const pkg = node.path ? packageNameFromPath(node.path) : null;
       if (pkg && node.selfBytes > 0) {
         let e = perPkg.get(pkg);
@@ -67,9 +68,11 @@ export function packagesFromTrees(
         }
         if (importer) e.importers.set(importer, (e.importers.get(importer) ?? 0) + node.selfBytes);
       }
-      for (const child of node.children) visit(child, [...ancestors, node]);
+      ancestors.push(node);
+      for (const child of node.children) visit(child);
+      ancestors.pop();
     };
-    visit(root, []);
+    visit(root);
 
     for (const [pkg, e] of perPkg) {
       let a = agg.get(pkg);

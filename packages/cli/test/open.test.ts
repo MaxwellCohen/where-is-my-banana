@@ -42,6 +42,10 @@ describe("open", () => {
     expect(payload.winsPrev.routes[0].firstLoadBytes).toBe(1);
     expect(payload.wins.routes).toEqual([]);
   });
+  it("omits winsPrev when wins.prev.json is absent", () => {
+    const payload = JSON.parse(gunzipSync(buildPayload(project())).toString());
+    expect(payload).not.toHaveProperty("winsPrev");
+  });
   it("throws without data", () => {
     expect(() => buildPayload(mkdtempSync(join(tmpdir(), "wimb-empty-")))).toThrow(/wimb wins/);
   });

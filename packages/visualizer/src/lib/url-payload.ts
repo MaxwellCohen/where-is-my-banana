@@ -45,14 +45,21 @@ export function parseLaunchPayload(parsed: unknown): LaunchPayload {
   const out: LaunchPayload = {};
   if (p.graph !== undefined) out.graph = validateVizGraph(p.graph);
   if (p.wins !== undefined) out.wins = parseWinsReport(p.wins);
-  if (p.winsPrev !== undefined) out.winsPrev = parseWinsReport(p.winsPrev);
+  // Optional baseline: ignore a malformed winsPrev so graph/wins still open.
+  if (p.winsPrev !== undefined) {
+    try {
+      out.winsPrev = parseWinsReport(p.winsPrev);
+    } catch {
+      /* leave unset */
+    }
+  }
   if (!out.graph && !out.wins) throw new Error("Launch payload has neither graph nor wins");
   return out;
 }
 
 /**
  * Read data embedded in the URL fragment.
- * `#d=<base64url(gzip(JSON {graph,wins}))>` carries the data inline (fragments never reach a server);
+ * `#d=<base64url(gzip(JSON {graph,wins,winsPrev?}))>` carries the data inline (fragments never reach a server);
  * `#src=<URL>` fetches a gzip JSON payload, but only from `http:` on loopback (`wimb open`'s localhost server).
  * `#d=` is capped at a smaller decompressed size than loopback `#src=`.
  * Returns null when the fragment has neither key.

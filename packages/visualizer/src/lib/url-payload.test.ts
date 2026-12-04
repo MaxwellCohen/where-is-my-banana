@@ -31,6 +31,18 @@ describe("loadLaunchPayloadFromHash", () => {
     expect(p?.wins?.routes[0].firstLoadBytes).toBe(100);
     expect(p?.winsPrev?.routes[0].firstLoadBytes).toBe(200);
   });
+  it("keeps graph/wins when winsPrev is malformed", async () => {
+    const wins = {
+      version: "2",
+      routes: [{ route: "/", firstLoadBytes: 100 }],
+      wins: [],
+    };
+    const d = gzipSync(JSON.stringify({ graph, wins, winsPrev: { nope: true } })).toString("base64url");
+    const p = await loadLaunchPayloadFromHash(`#d=${d}`);
+    expect(p?.graph?.routes[0].route).toBe("/");
+    expect(p?.wins?.routes[0].firstLoadBytes).toBe(100);
+    expect(p?.winsPrev).toBeUndefined();
+  });
   it("returns null without keys", async () => {
     expect(await loadLaunchPayloadFromHash("#foo=1")).toBeNull();
   });
