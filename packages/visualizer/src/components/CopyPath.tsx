@@ -42,7 +42,8 @@ export function CopyPath({ path, className }: { path: string; className?: string
       type="button"
       className={`copy-path${className ? ` ${className}` : ""}`}
       title={state === "ok" ? "Copied!" : state === "fail" ? "Copy failed" : `Copy ${path}`}
-      aria-label={`Copy path ${path}`}
+      aria-label={state === "ok" ? `Copied ${path}` : state === "fail" ? `Copy failed for ${path}` : `Copy path ${path}`}
+      aria-live="polite"
       onClick={(e) => void onCopy(e)}
     >
       {state === "ok" ? "✓" : state === "fail" ? "✗" : "⧉"}

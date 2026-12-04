@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { rankImporters } from "@/lib/importers";
 import { loadGraphFromFile } from "@/lib/load-graph";
 import { loadLaunchPayloadFromHash } from "@/lib/url-payload";
@@ -9,6 +9,7 @@ import { formatBytes } from "@/lib/format";
 import { TreeNodeRow, collectHitAncestors } from "./TreeNodeRow";
 import { ImporterTable } from "./ImporterTable";
 import { CopyPromptButton } from "./CopyPromptButton";
+import { ComparePanel } from "./ComparePanel";
 import { WinsPanel } from "./WinsPanel";
 import { TreemapView } from "./charts/TreemapView";
 import { IcicleView } from "./charts/IcicleView";
@@ -16,8 +17,12 @@ import { SunburstView } from "./charts/SunburstView";
 import { RouteGraph } from "./charts/RouteGraph";
 import { RoutesChart } from "./charts/RoutesChart";
 import { findNode } from "@/lib/viz-layout";
-import { walkTree } from "@/lib/tree-utils";
+import { compareWins, deltaForRoute } from "@/lib/compare-wins";
+import { routeForModule } from "@/lib/hotspots";
+import { fileMatches, includesQuery } from "@/lib/search";
+import { collectQueryHits, walkTree } from "@/lib/tree-utils";
 import {
+  compareWinsForRoute,
   firstLoadBytes,
   loadWinsFromFile,
   safeSavings,
@@ -53,14 +58,19 @@ export function VisualizerApp() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [wins, setWins] = useState<WinsReport | null>(null);
+  const [prevWins, setPrevWins] = useState<WinsReport | null>(null);
   const [fromLink, setFromLink] = useState(false);
   const [winId, setWinId] = useState<string | null>(null);
   const [onlyWins, setOnlyWins] = useState(false);
+  const [safeWinsOnly, setSafeWinsOnly] = useState(false);
   const [zoomId, setZoomId] = useState<string | null>(null);
+  const [routeQuery, setRouteQuery] = useState("");
+  const [fileQuery, setFileQuery] = useState("");
 
   const uploadId = useRef(0);
   const launchRead = useRef(false);
   const winsId = useRef(0);
+  const prevWinsId = useRef(0);
 
   const bundle = useMemo(
     () => (graph ? sideBundle(graph, side) : { routes: [], trees: {} }),
@@ -110,6 +120,16 @@ export function VisualizerApp() {
     setZoomId(null);
   }
 
+  /** Open the tree on the module from a shared hotspot. */
+  function jumpToHotspot(path: string) {
+    const route = routeForModule(path, selected, bundle.routes, bundle.trees);
+    setSelected(route);
+    setZoomId(null);
+    setWinId(null);
+    setView("tree");
+    setFileQuery(path);
+  }
+
   function switchSide(next: BundleSide) {
     setSide(next);
     if (!graph) return;
@@ -133,6 +153,7 @@ export function VisualizerApp() {
           setSelected(sideBundle(p.graph, "client").routes[0]?.route ?? "/");
         }
         setWins(p.wins ?? null);
+        setPrevWins(null);
         setFromLink(true);
         // Drop the (possibly huge) data from the address bar once loaded.
         history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -157,6 +178,7 @@ export function VisualizerApp() {
       setZoomId(null);
       setWinId(null);
       setWins(null);
+      setPrevWins(null);
       setFromLink(false);
       setSelected(sideBundle(next, side).routes[0]?.route ?? "/");
     } catch (err) {
@@ -180,6 +202,8 @@ export function VisualizerApp() {
     await onUpload(graphFile);
     const winsFile = top("wins.json");
     if (winsFile) await onWins(winsFile);
+    const prevFile = top("wins.prev.json");
+    if (prevFile) await onPrevWins(prevFile);
   }
 
   async function onWins(file: File | null) {
@@ -198,29 +222,89 @@ export function VisualizerApp() {
     }
   }
 
+  async function onPrevWins(file: File | null) {
+    if (!file) return;
+    const id = ++prevWinsId.current;
+    setError(null);
+    try {
+      const next = await loadWinsFromFile(file);
+      if (id !== prevWinsId.current) return;
+      setPrevWins(next);
+    } catch (err) {
+      if (id !== prevWinsId.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   const routeWins = useMemo(() => winsForRoute(wins, selected), [wins, selected]);
-  const sortedWins = useMemo(
-    () => [...routeWins].sort((a, b) => b.totalSavedBytes - a.totalSavedBytes),
-    [routeWins],
-  );
+  const sortedWins = useMemo(() => {
+    const list = safeWinsOnly ? routeWins.filter((w) => w.safety === "safe") : routeWins;
+    return [...list].sort((a, b) => compareWinsForRoute(a, b, selected));
+  }, [routeWins, selected, safeWinsOnly]);
   const activeWin = wins?.wins.find((w) => w.id === winId) ?? null;
   const hl = useMemo(
     () => (activeWin ? { target: activeWin.edge.imported, chain: activeWin.chain } : null),
     [activeWin],
   );
   const hits = useMemo(() => (tree ? collectHitAncestors(tree, hl) : undefined), [tree, hl]);
-  const visibleRoutes = useMemo(
+  const listedRoutes = useMemo(
     () =>
       wins && onlyWins ? bundle.routes.filter((r) => winsForRoute(wins, r.route).length > 0) : bundle.routes,
     [wins, onlyWins, bundle],
   );
+  const deferredRouteQuery = useDeferredValue(routeQuery);
+  const deferredFileQuery = useDeferredValue(fileQuery);
+  const visibleRoutes = useMemo(
+    () => listedRoutes.filter((r) => includesQuery(r.route, deferredRouteQuery)),
+    [listedRoutes, deferredRouteQuery],
+  );
+  const shownImporters = useMemo(
+    () => importers.filter((row) => fileMatches(row.label, row.path, deferredFileQuery)),
+    [importers, deferredFileQuery],
+  );
+  const queryHits = useMemo(
+    () => (tree && deferredFileQuery.trim() ? collectQueryHits(tree, deferredFileQuery) : undefined),
+    [tree, deferredFileQuery],
+  );
+
+  useEffect(() => {
+    if (!deferredRouteQuery.trim() || visibleRoutes.some((r) => r.route === selected)) return;
+    const next = visibleRoutes[0];
+    if (!next) return;
+    setSelected(next.route);
+    setZoomId(null);
+  }, [deferredRouteQuery, visibleRoutes, selected]);
+
+  useEffect(() => {
+    if (winId && !sortedWins.some((w) => w.id === winId)) setWinId(null);
+  }, [sortedWins, winId]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
+  const comparison = useMemo(
+    () => (wins && prevWins ? compareWins(prevWins, wins) : null),
+    [wins, prevWins],
+  );
+  const deltaByRoute = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!comparison) return m;
+    for (const r of comparison.routes) m.set(r.route, r.delta);
+    return m;
+  }, [comparison]);
+  const selectedDelta = comparison ? deltaForRoute(comparison, selected) : undefined;
 
   const hasServer = (graph?.sides?.server.routes.length ?? 0) > 0;
 
+  function signedDelta(n: number): string {
+    const abs = formatBytes(Math.abs(n));
+    if (n === 0) return abs;
+    return `${n < 0 ? "−" : "+"}${abs}`;
+  }
+
   return (
-    <div className="shell">
+    <div className="shell" aria-busy={busy || undefined}>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <header className={graph ? "hero compact" : "hero"}>
         <p className="brand">Where Is My Banana</p>
         {graph ? null : <h1>Bundle forest</h1>}
@@ -228,13 +312,14 @@ export function VisualizerApp() {
           See which of <em>your</em> files pull the most into a route. Copy the agent prompt, build a
           forest locally, then open the JSON here — parsed in this browser only.
         </p>}
-        <div className="upload">
+        <div className="upload" role="group" aria-label="Load graph and wins">
           {graph ? null : <CopyPromptButton />}
           <label className="upload-btn" title="On macOS press Cmd+Shift+. in the dialog to show hidden folders">
             Open .wimb folder
             <input
               type="file"
               disabled={busy}
+              aria-label="Open .wimb folder"
               {...{ webkitdirectory: "" }}
               onChange={(e) => {
                 const input = e.currentTarget;
@@ -249,6 +334,7 @@ export function VisualizerApp() {
               type="file"
               accept=".jsonl,.gz,.json,.jsonl.gz"
               disabled={busy}
+              aria-label="Open bundle-graph.json"
               onChange={(e) => {
                 const input = e.currentTarget;
                 void onUpload(input.files?.[0] ?? null);
@@ -262,6 +348,7 @@ export function VisualizerApp() {
             <input
               type="file"
               accept=".json"
+              aria-label="Open wins.json"
               onChange={(e) => {
                 const input = e.currentTarget;
                 void onWins(input.files?.[0] ?? null);
@@ -269,10 +356,30 @@ export function VisualizerApp() {
               }}
             />
           </label>
-          <span className="meta">
-            {graph
-              ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
-              : "waiting for a graph"}
+          {wins ? (
+            <label
+              className="upload-btn upload-btn-secondary"
+              title="Usually .wimb/wins.prev.json from verify --init or a previous wins run"
+            >
+              {prevWins ? "Previous loaded" : "Compare previous…"}
+              <input
+                type="file"
+                accept=".json"
+                aria-label="Open previous wins.json to compare"
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  void onPrevWins(input.files?.[0] ?? null);
+                  input.value = "";
+                }}
+              />
+            </label>
+          ) : null}
+          <span className="meta" aria-live="polite">
+            {busy
+              ? "Parsing…"
+              : graph
+                ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
+                : "waiting for a graph"}
           </span>
         </div>
         {graph ? null : <p className="privacy">Nothing is uploaded or stored on the server. Graphs never leave your device.</p>}
@@ -337,14 +444,34 @@ export function VisualizerApp() {
       </header>
 
       {!graph ? (
-        <p className="empty empty-hero">
-          No graph loaded. Use <strong>Copy prompt</strong> in your editor, then{" "}
-          <strong>Open .wimb folder</strong> (or <strong>Open bundle-graph.json</strong>) to load <code>.wimb/bundle-graph.json</code>.
-        </p>
+        <main id="main" className="empty empty-hero" tabIndex={-1}>
+          <p>
+            No graph loaded. Use <strong>Copy prompt</strong> in your editor, then{" "}
+            <strong>Open .wimb folder</strong> (or <strong>Open bundle-graph.json</strong>) to load{" "}
+            <code>.wimb/bundle-graph.json</code>.
+          </p>
+          <p className="empty-hint">
+            After a fix loop, keep <code>wins.prev.json</code> next to <code>wins.json</code> and open the folder again to see what changed.
+          </p>
+        </main>
       ) : (
         <div className="layout">
-          <aside className="sidebar">
-            <h2>Routes</h2>
+          <aside className="sidebar" aria-label="Routes, wins, and hotspots">
+            <h2 id="routes-heading">Routes</h2>
+            <input
+              className="sidebar-search"
+              type="search"
+              placeholder="Filter routes…"
+              value={routeQuery}
+              onChange={(e) => setRouteQuery(e.target.value)}
+              aria-label="Filter routes"
+              aria-controls="route-list"
+            />
+            {deferredRouteQuery.trim() ? (
+              <p className="filter-count" aria-live="polite">
+                {visibleRoutes.length} of {listedRoutes.length}
+              </p>
+            ) : null}
             {wins ? (
               <label className="check">
                 <input
@@ -355,26 +482,69 @@ export function VisualizerApp() {
                 Only routes with wins
               </label>
             ) : null}
-            <ul className="route-list">
+            {visibleRoutes.length === 0 ? (
+              <p className="empty" role="status">No routes match.</p>
+            ) : (
+            <ul className="route-list" id="route-list" aria-labelledby="routes-heading">
               {visibleRoutes.map((r) => (
                 <li key={r.route}>
                   <button
                     type="button"
                     className={r.route === selected ? "active" : undefined}
-                    aria-current={r.route === selected ? "true" : undefined}
+                    aria-current={r.route === selected ? "page" : undefined}
                     onClick={() => selectRoute(r.route)}
                   >
                     <span className="route-name">{r.route}</span>
-                    <span className="route-bytes">{formatBytes(r.totalBytes)}</span>
+                    <span className="route-bytes">
+                      {formatBytes(r.totalBytes)}
+                      {deltaByRoute.has(r.route) ? (
+                        <span
+                          className={
+                            (deltaByRoute.get(r.route) ?? 0) < 0
+                              ? "route-delta down"
+                              : (deltaByRoute.get(r.route) ?? 0) > 0
+                                ? "route-delta up"
+                                : "route-delta"
+                          }
+                        >
+                          {" "}
+                          {signedDelta(deltaByRoute.get(r.route)!)}
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 </li>
               ))}
             </ul>
+            )}
+
+            {comparison ? (
+              <ComparePanel comparison={comparison} onClear={() => setPrevWins(null)} />
+            ) : null}
 
             {wins ? (
               <>
                 <h2>Top wins{routeWins.length ? ` · ${selected}` : ""}</h2>
-                <WinsPanel wins={sortedWins} droppedWins={wins.droppedWins} selectedId={winId} onSelect={setWinId} />
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={safeWinsOnly}
+                    onChange={(e) => setSafeWinsOnly(e.target.checked)}
+                  />
+                  Safe only
+                </label>
+                {safeWinsOnly && routeWins.length > 0 ? (
+                  <p className="filter-count">
+                    {sortedWins.length} of {routeWins.length}
+                  </p>
+                ) : null}
+                <WinsPanel
+                  wins={sortedWins}
+                  route={selected}
+                  droppedWins={wins.droppedWins}
+                  selectedId={winId}
+                  onSelect={setWinId}
+                />
               </>
             ) : null}
 
@@ -384,10 +554,18 @@ export function VisualizerApp() {
                 <ul className="hotspots">
                   {sharedHotspots.map((h) => (
                     <li key={h.path}>
-                      <strong>{h.label}</strong>
-                      <span>
-                        {formatBytes(h.maxBytes)} · {h.routeCount} routes
-                      </span>
+                      <button
+                        type="button"
+                        className="hotspot-jump"
+                        title={`Show ${h.path} in the tree`}
+                        aria-label={`Show ${h.label} (${h.path}) in the tree`}
+                        onClick={() => jumpToHotspot(h.path)}
+                      >
+                        <strong>{h.label}</strong>
+                        <span>
+                          {formatBytes(h.maxBytes)} · {h.routeCount} routes
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -395,15 +573,43 @@ export function VisualizerApp() {
             ) : null}
           </aside>
 
-          <main className="main">
+          <main className="main" id="main" tabIndex={-1} aria-label={`Route ${selected}`}>
             {wins ? (
               <div className="route-head">
                 <strong>{selected}</strong>
                 <span>
                   first load: {flBytes !== undefined ? formatBytes(flBytes) : "n/a"}
                 </span>
-                <span className="save">safe savings available: {formatBytes(saveBytes)}</span>
+                {selectedDelta ? (
+                  <span
+                    className={
+                      selectedDelta.delta < 0
+                        ? "route-delta down"
+                        : selectedDelta.delta > 0
+                          ? "route-delta up"
+                          : "route-delta"
+                    }
+                  >
+                    vs previous: {signedDelta(selectedDelta.delta)}
+                  </span>
+                ) : null}
+                <span
+                  className="save"
+                  title="Predicted first-load drop from safe wins on this route. Same imported module counted once; capped at this route's first-load. A lazy import that only moves bytes into a preload counts as zero."
+                >
+                  safe savings available: {formatBytes(saveBytes)}
+                </span>
               </div>
+            ) : null}
+            {view === "importers" || view === "tree" ? (
+              <input
+                className="file-search"
+                type="search"
+                placeholder={view === "importers" ? "Filter files…" : "Find in this route…"}
+                value={fileQuery}
+                onChange={(e) => setFileQuery(e.target.value)}
+                aria-label={view === "importers" ? "Filter files" : "Find a module in this route"}
+              />
             ) : null}
             {view === "importers" ? (
               <>
@@ -411,8 +617,13 @@ export function VisualizerApp() {
                   Sorted by <strong>pulls in</strong> — import-graph closure weight on{" "}
                   <code>{selected}</code> ({side}). Expand a row to see the heaviest modules that
                   file drags in.
+                  {deferredFileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
                 </p>
-                <ImporterTable rows={importers} />
+                {shownImporters.length === 0 ? (
+                  <p className="empty" role="status">No files match this filter.</p>
+                ) : (
+                  <ImporterTable rows={shownImporters} listKey={`${side}:${selected}`} />
+                )}
               </>
             ) : view === "ornaments" ? (
               <RouteGraph
@@ -457,12 +668,29 @@ export function VisualizerApp() {
                   <span>Routes</span>
                   <span>% of route</span>
                 </div>
+                {deferredFileQuery.trim() ? (
+                  <p className="hint" role="status">
+                    {queryHits?.matches ?? 0} match{(queryHits?.matches ?? 0) === 1 ? "" : "es"} in this route.
+                  </p>
+                ) : null}
                 {tree ? (
-                  <ul className="forest">
-                    <TreeNodeRow node={tree} depth={0} routeTotal={routeTotal || 1} hl={hl} hits={hits} />
-                  </ul>
+                  queryHits && queryHits.matches === 0 ? (
+                    <p className="empty" role="status">No modules match this search on {selected}.</p>
+                  ) : (
+                    <ul className="forest">
+                      <TreeNodeRow
+                        node={tree}
+                        depth={0}
+                        routeTotal={routeTotal || 1}
+                        hl={hl}
+                        hits={hits}
+                        query={deferredFileQuery}
+                        queryHits={queryHits?.nodes}
+                      />
+                    </ul>
+                  )
                 ) : (
-                  <p className="empty">No tree for this route on the {side} side.</p>
+                  <p className="empty" role="status">No tree for this route on the {side} side.</p>
                 )}
               </>
             )}

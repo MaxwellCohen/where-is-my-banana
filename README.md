@@ -31,7 +31,9 @@ Open the visualizer pre-loaded with your results (no file picking):
 npx @maxwellcohen/wimb open
 ```
 
-Small graphs travel gzip-compressed in the URL fragment (never sent to a server); larger ones are served once from `127.0.0.1` and fetched by the page. Use `--no-launch` to just print the URL. Safari blocks the localhost fetch; use Chrome/Firefox or the file picker.
+Small graphs travel gzip-compressed in the URL fragment (never sent to a server); larger ones are served once from `127.0.0.1` and fetched by the page. Use `--no-launch` to just print the URL. Safari blocks the localhost fetch: `wimb open` prefers Chrome/Firefox/Edge when the payload is too large to inline, and otherwise reveals the `.wimb` folder so you can use **Open .wimb folder** in the visualizer.
+
+In the visualizer, open a previous `wins.json` (or pick a `.wimb` folder that also has `wins.prev.json`) to see per-route first-load deltas and which wins were resolved or newly introduced — the same progress view as `wimb wins --compare`.
 
 Track progress between runs:
 
@@ -153,7 +155,7 @@ Uses one BFS with parent pointers per route and caps chains, so it stays fast on
 
 ## Other commands
 
-- `wimb wins` flags: `--cwd`, `--analyze-export`, `--dist-dir`, `--snapshot`, `--vite` (auto-detected), `--analyze` / `--no-analyze` (run `next analyze` first; default on), `--min-bytes`, `--top N`, `--json`, `--compare <wins.json>`, `--budget-route <bytes>`, `--fail-on-safe-wins <bytes>`, `--packages`. Invalid flag values exit 2. `wimb validate` flags: `--cwd`, `--wins`, `--dist-dir`, `--html-dir`, `--url`, `--tolerance`, `--strict`, `--json`.
+- `wimb wins` flags: `--cwd`, `--analyze-export`, `--dist-dir`, `--snapshot`, `--vite` (auto-detected), `--analyze` / `--no-analyze` (run `next analyze` first; default on), `--min-bytes`, `--top N`, `--route <substr>` (print only matching routes and the wins on them; `.wimb/wins.json` stays complete and budgets still cover every route; exit 1 if nothing matches), `--json`, `--compare <wins.json>`, `--budget-route <bytes>`, `--fail-on-safe-wins <bytes>`, `--packages`. Invalid flag values exit 2. `wimb validate` flags: `--cwd`, `--wins`, `--dist-dir`, `--html-dir`, `--url`, `--tolerance`, `--strict`, `--json`.
 - `wimb viz build` builds `.wimb/bundle-graph.json` for the `@wimb/visualizer` app (`skills/visualize-analyze-export`). Flags: `--analyze-export`, `--dist-dir`, `--output`, `--cwd`, `--async`, `--traced`, `--vite`.
 - `wimb scan` is the legacy source scan (`.wimb/wimb-report.json`); playbooks in `skills/fix-client-bloat`. Flags: `--cwd`, `--build` (deep scan via `next analyze`), `--dist-dir`, `--snapshot`, `--analyze-export`, `--format json,md`, `--exit-threshold error|warning|info`, `--forest-compact`, `--no-ast` (alias of `--forest-compact`).
 

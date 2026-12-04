@@ -14,13 +14,13 @@ import { makeBaseline, readBaseline, writeBaseline } from "./audit/baseline.js";
 import { runLive, writeLive, formatTerminal } from "./live/index.js";
 import { DEFAULT_UA, MOBILE_UA } from "./live/net.js";
 import { loadConfig } from "./config.js";
-import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, serveOnce } from "./open.js";
+import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, revealFolder, serveOnce } from "./open.js";
 import { runWins, runNextAnalyze, loadGraph } from "./wins/index.js";
 import { formatWhy, whyReport } from "./why/index.js";
 import { buildRouteGraph, type RouteGraph } from "./wins/reach.js";
 import { formatPackageTable, packageTable } from "./wins/packages.js";
 import { isViteProject } from "./sources/vite.js";
-import { formatWinsTerminal, writeWins } from "./wins/output.js";
+import { filterReportByRoute, formatWinsTerminal, writeWins } from "./wins/output.js";
 import { checkBudget, compareWins } from "./wins/compare.js";
 import { acceptBaseline, applyRevert, judge, planRevert, recordVerify, snapshotFileState, winFiles, wimbPath } from "./wins/verify.js";
 import type { WinsReport } from "./wins/types.js";
@@ -383,6 +383,7 @@ const winsCommand = defineCommand({
     vite: { type: "boolean", description: "Analyze a Vite app via an in-process build (auto-detected when vite is a dependency and next is not)" },
     "min-bytes": { type: "string", description: "Drop edges saving fewer bytes than this" },
     top: { type: "string", description: "Number of wins to print", default: "10" },
+    route: { type: "string", description: "Only print routes (and wins on them) containing this substring. .wimb/wins.json stays complete; budgets still cover every route" },
     json: { type: "boolean", description: "Print WinsReport JSON to stdout", default: false },
     packages: { type: "boolean", description: "Print the node_modules package table (top 25 in client first-load)", default: false },
     compare: { type: "string", description: "Previous wins.json to compare against" },
@@ -441,24 +442,37 @@ const winsCommand = defineCommand({
     } catch (err) {
       console.error(`wimb: skipped bundle-graph.json: ${(err as Error).message}`);
     }
-    if (args.json) console.log(JSON.stringify(report, null, 2));
+    const shown = args.route ? filterReportByRoute(report, args.route) : report;
+    if (args.json) console.log(JSON.stringify(shown, null, 2));
     else {
-      console.log(formatWinsTerminal(report, { top, packages: args.packages }));
+      console.log(formatWinsTerminal(shown, { top, packages: args.packages }));
       console.log(`\nwimb: wrote ${jsonPath}, ${mdPath} and ${vizPath}`);
+    }
+    if (args.route) {
+      console.error(
+        shown.routes.length
+          ? `wimb: showing ${shown.routes.length} of ${report.routes.length} routes matching '${args.route}' (.wimb/wins.json is the full report)`
+          : `wimb: no routes match '${args.route}'`,
+      );
     }
     if (prev) {
       const cmp = compareWins(prev, report);
+      const q = args.route?.trim().toLowerCase();
+      const touches = (routes: Record<string, number>) => !q || Object.keys(routes).some((r) => r.toLowerCase().includes(q));
+      const deltas = q ? cmp.routes.filter((r) => r.route.toLowerCase().includes(q)) : cmp.routes;
+      const resolved = q ? cmp.resolved.filter((w) => touches(w.routes)) : cmp.resolved;
+      const introduced = q ? cmp.introduced.filter((w) => touches(w.routes)) : cmp.introduced;
       console.error("wimb: first-load delta vs previous");
-      for (const r of cmp.routes)
+      for (const r of deltas)
         console.error(
           `  ${r.route}  ${r.delta >= 0 ? "+" : ""}${(r.delta / 1024).toFixed(1)} KB` +
             (r.preloadedDelta !== undefined ? `  (preloaded ${r.preloadedDelta >= 0 ? "+" : ""}${(r.preloadedDelta / 1024).toFixed(1)} KB)` : ""),
         );
-      console.error(`  wins resolved: ${cmp.resolved.length}, new: ${cmp.introduced.length}`);
+      console.error(`  wins resolved: ${resolved.length}, new: ${introduced.length}`);
     }
     const violations = checkBudget(report, { routeBudgetBytes, maxSafeWinBytes });
     for (const v of violations) console.error(`wimb: ${v.message}`);
-    const exitCode = violations.length ? 1 : 0;
+    const exitCode = violations.length > 0 || (Boolean(args.route) && shown.routes.length === 0) ? 1 : 0;
     process.stdout.write("", () => process.exit(exitCode));
   },
 });
@@ -537,9 +551,20 @@ const openCommand = defineCommand({
         if (args.launch !== false) launchBrowser(inline);
         return;
       }
+      const projectRoot = resolve(args.cwd);
       await serveOnce(gz, args.url, (url) => {
         console.log(`wimb: serving data on localhost until the page loads it (2 min max)\nwimb: ${url}`);
-        if (args.launch !== false) launchBrowser(url);
+        if (args.launch === false) return;
+        // Safari blocks fetching 127.0.0.1 from the hosted visualizer; prefer Chrome/Firefox/Edge.
+        const how = launchBrowser(url, { avoidSafari: true });
+        if (how === "default") {
+          console.error(
+            "wimb: Safari cannot fetch the localhost payload. Install Chrome or Firefox, or use Open .wimb folder in the visualizer.",
+          );
+          revealFolder(join(projectRoot, ".wimb"));
+        } else {
+          console.error(`wimb: opened in ${how} (Safari blocks the localhost fetch)`);
+        }
       });
     } catch (err) {
       fail(err);

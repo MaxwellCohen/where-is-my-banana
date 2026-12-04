@@ -60,6 +60,17 @@ export function writeWins(root: string, report: WinsReport): { jsonPath: string;
 const lazyNote = (r: WinsReport["routes"][number], sep: string) =>
   r.preloadedBytes || r.onDemandBytes ? `${sep}+${kb(r.preloadedBytes ?? 0)} KB preloaded, ${kb(r.onDemandBytes ?? 0)} KB on-demand` : "";
 
+/** Printed view only. A blank substring returns the report unchanged. */
+export function filterReportByRoute(report: WinsReport, substr: string): WinsReport {
+  const q = substr.trim().toLowerCase();
+  if (!q) return report;
+  return {
+    ...report,
+    routes: report.routes.filter((r) => r.route.toLowerCase().includes(q)),
+    wins: report.wins.filter((w) => Object.keys(w.routes).some((r) => r.toLowerCase().includes(q))),
+  };
+}
+
 export function formatWinsTerminal(report: WinsReport, opts: { top?: number; packages?: boolean } = {}): string {
   const top = opts.top ?? 10;
   const lines: string[] = [];
@@ -96,6 +107,8 @@ export function formatWinsTerminal(report: WinsReport, opts: { top?: number; pac
   });
   lines.push(...table(rows, 4, !!process.stdout.isTTY));
   wins.forEach((w, i) => {
+    const summary = w.edit?.summary?.replace(/\s+/g, " ").trim();
+    if (summary) lines.push(`  #${i + 1} ${summary}`);
     if (w.movesToPreloadedBytes) lines.push(`  #${i + 1} moves ${kb(w.movesToPreloadedBytes)} KB from first-load to preloaded; real saving only if the component is conditional`);
     if (w.testImpact) lines.push(`  #${i + 1} update/run tests: ${w.testImpact.files.join(", ")}`);
     if (w.alsoReachableVia?.length) lines.push(`  #${i + 1} also statically reachable via ${viaText(w.alsoReachableVia)}`);
