@@ -507,6 +507,14 @@ input:focus-visible {
 }
 
 .importer-list > li { position: relative; }
+
+.importer-spacer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+  pointer-events: none;
+}
 .importer-copy { position: absolute; top: 0.45rem; right: 0.5rem; }
 .copy-path { margin-left: 0.35rem; padding: 0 0.3rem; font: inherit; font-size: 0.72rem; line-height: 1.3; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 4px; cursor: pointer; opacity: 0.45; }
 .copy-path:hover, .copy-path:focus-visible { opacity: 1; color: var(--ink); border-color: var(--line); background: var(--bg2); }
