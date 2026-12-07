@@ -1,3 +1,5 @@
+import { parsePackageRows, type PackageRow } from "./packages";
+
 export type FixKind = "lazy" | "move-to-server" | "swap-package" | "deep-import" | "remove" | "stub-alias" | "guard-heavy";
 export type Safety = "safe" | "needs-review";
 export type Confidence = "high" | "medium" | "low";
@@ -42,6 +44,8 @@ export interface WinsReport {
   byteSource: "measured" | "estimated";
   routes: { route: string; firstLoadBytes: number }[];
   wins: Win[];
+  /** Top node_modules packages from the CLI (optional; older reports omit this). */
+  packages?: PackageRow[];
 }
 
 const FIX_KINDS: FixKind[] = ["lazy", "move-to-server", "swap-package", "deep-import", "remove", "stub-alias", "guard-heavy"];
@@ -136,6 +140,7 @@ export function parseWinsReport(parsed: unknown): WinsReport {
       isObj(r) && typeof r.route === "string" && isNum(r.firstLoadBytes),
   );
   const wins = parsed.wins.map(parseWin).filter((w): w is Win => w !== null);
+  const packages = parsePackageRows(parsed.packages);
   return {
     version: typeof parsed.version === "string" ? parsed.version : "unknown",
     droppedWins: parsed.wins.length - wins.length,
@@ -144,6 +149,7 @@ export function parseWinsReport(parsed: unknown): WinsReport {
     byteSource: parsed.byteSource === "measured" ? "measured" : "estimated",
     routes,
     wins,
+    ...(packages.length > 0 ? { packages } : {}),
   };
 }
 
@@ -175,6 +181,18 @@ export function pathsMatch(a: string, b: string): boolean {
 
 export function winsForRoute(report: WinsReport | null, route: string): Win[] {
   return report ? report.wins.filter((w) => route in w.routes) : [];
+}
+
+/**
+ * Highest-value safe win for this route that still predicts a first-load drop.
+ * Skips failed-previously and zero-savings (preload-only) wins.
+ */
+export function nextSafeWin(report: WinsReport | null, route: string): Win | null {
+  const candidates = winsForRoute(report, route).filter(
+    (w) => w.safety === "safe" && w.status !== "failed-previously" && routeExpectedBytes(w, route) > 0,
+  );
+  if (candidates.length === 0) return null;
+  return [...candidates].sort((a, b) => compareWinsForRoute(a, b, route))[0] ?? null;
 }
 
 /**

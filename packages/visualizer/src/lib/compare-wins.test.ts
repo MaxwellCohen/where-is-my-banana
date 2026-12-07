@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareWins, deltaForRoute } from "./compare-wins";
+import { compareRouteDelta, compareWins, deltaForRoute, routesByImpact } from "./compare-wins";
 import { parseWinsReport } from "./wins";
 
 const win = (id: string, routeBytes: number, route = "/") => ({
@@ -56,5 +56,33 @@ describe("compareWins", () => {
     const c = compareWins(before, after);
     expect(c.routes.map((r) => r.route)).toEqual(["/"]);
     expect(c.totalDelta).toBe(-20);
+  });
+
+  it("ranks route movers by absolute delta", () => {
+    const before = parseWinsReport({
+      version: "2",
+      routes: [
+        { route: "/a", firstLoadBytes: 100 },
+        { route: "/b", firstLoadBytes: 100 },
+        { route: "/c", firstLoadBytes: 100 },
+        { route: "/same", firstLoadBytes: 100 },
+      ],
+      wins: [],
+    });
+    const after = parseWinsReport({
+      version: "2",
+      routes: [
+        { route: "/a", firstLoadBytes: 90 },
+        { route: "/b", firstLoadBytes: 150 },
+        { route: "/c", firstLoadBytes: 99 },
+        { route: "/same", firstLoadBytes: 100 },
+      ],
+      wins: [],
+    });
+    const c = compareWins(before, after);
+    expect(routesByImpact(c, 2).map((r) => r.route)).toEqual(["/b", "/a"]);
+    expect(routesByImpact(c).map((r) => r.route)).toEqual(["/b", "/a", "/c"]);
+    expect(compareRouteDelta(-50, 10)).toBeLessThan(0);
+    expect(compareRouteDelta(undefined, 5)).toBeLessThan(0);
   });
 });
