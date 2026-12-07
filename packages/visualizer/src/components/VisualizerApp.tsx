@@ -137,16 +137,17 @@ export function VisualizerApp() {
     setFileQuery(path);
   }
 
-  /** Focus a win from compare (resolved may only exist in the previous report). */
+  /** Focus a win from compare. A resolved win only exists in the previous report, so its import (or route) may be gone. */
   function focusWin(w: Win) {
     const bestRoute =
-      Object.entries(w.routes).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ??
-      selected;
+      Object.entries(w.routes)
+        .filter(([route]) => bundle.trees[route])
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? selected;
+    const current = wins?.wins.some((x) => x.id === w.id) ?? false;
     selectRoute(bestRoute);
-    setFileQuery(w.edge.imported);
+    setFileQuery(current ? w.edge.imported : w.edge.importer);
     setView("tree");
-    if (wins?.wins.some((x) => x.id === w.id)) setWinId(w.id);
-    else setWinId(null);
+    setWinId(current ? w.id : null);
   }
 
   function jumpToPackage(pkg: PackageRow) {
@@ -601,6 +602,10 @@ export function VisualizerApp() {
                     route={selected}
                     selected={winId === recommended.id}
                     onSelect={() => {
+                      if (winId === recommended.id) {
+                        setWinId(null);
+                        return;
+                      }
                       setWinId(recommended.id);
                       setFileQuery(recommended.edge.imported);
                       setView("tree");
@@ -630,11 +635,14 @@ export function VisualizerApp() {
               </>
             ) : null}
 
-            {packageRows.length > 0 ? (
+            {side === "client" && packageRows.length > 0 ? (
               <>
                 <h2>Packages</h2>
                 <p className="hint package-hint">
-                  Heaviest node_modules in client first-load. Click to jump to the top importer.
+                  {wins?.packages?.length
+                    ? "Heaviest node_modules in client first-load."
+                    : "Heaviest node_modules in the client route trees."}{" "}
+                  Click to jump to the top importer.
                 </p>
                 <PackagesPanel packages={packageRows.slice(0, 12)} onSelectPackage={jumpToPackage} />
               </>

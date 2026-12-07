@@ -38,9 +38,10 @@ export function deltaForRoute(cmp: WinsComparison | null, route: string): RouteD
   return cmp?.routes.find((r) => r.route === route);
 }
 
-/** Biggest absolute first-load movers first (wins and regressions). */
+/** Routes whose first-load changed, biggest absolute mover first (wins and regressions). */
 export function routesByImpact(cmp: WinsComparison, limit = 8): RouteDelta[] {
-  return [...cmp.routes]
+  return cmp.routes
+    .filter((r) => r.delta !== 0)
     .sort(
       (a, b) =>
         Math.abs(b.delta) - Math.abs(a.delta) ||

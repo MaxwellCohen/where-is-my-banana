@@ -22,7 +22,12 @@ export type SpawnFn = (
   options?: SpawnOptions,
 ) => ChildProcess;
 
-export function buildPayload(projectRoot: string): Buffer {
+/**
+ * Gzip JSON `{graph, wins, winsPrev?}` for the visualizer. `winsPrev` (the baseline from
+ * `verify --init` / a prior run) is optional: pass `prev: false` to leave it out, and an
+ * unreadable `wins.prev.json` is skipped rather than failing the launch.
+ */
+export function buildPayload(projectRoot: string, opts: { prev?: boolean } = {}): Buffer {
   const dir = join(projectRoot, ".wimb");
   const read = (name: string): unknown => {
     const file = join(dir, name);
@@ -35,8 +40,14 @@ export function buildPayload(projectRoot: string): Buffer {
   };
   const graph = read("bundle-graph.json");
   const wins = read("wins.json");
-  /** Optional baseline from `verify --init` / a prior run. Older visualizers ignore unknown keys. */
-  const winsPrev = read("wins.prev.json");
+  let winsPrev: unknown;
+  if (opts.prev !== false) {
+    try {
+      winsPrev = read("wins.prev.json");
+    } catch {
+      winsPrev = undefined;
+    }
+  }
   if (!graph && !wins) throw new Error(`no .wimb/bundle-graph.json or .wimb/wins.json in ${projectRoot}; run \`wimb wins\` first`);
   return gzipSync(JSON.stringify({ graph, wins, ...(winsPrev !== undefined ? { winsPrev } : {}) }), { level: 9 });
 }
@@ -57,13 +68,6 @@ export function pickLocalhostCapableBrowser(
     if (pathExists(b.path)) return b.app;
   }
   return null;
-}
-
-export function localhostCapableBrowser(
-  platform: NodeJS.Platform | string = process.platform,
-  pathExists: (path: string) => boolean = existsSync,
-): string | null {
-  return pickLocalhostCapableBrowser(platform, pathExists);
 }
 
 /** Pure: which command opens `url` (and which label to report). */
@@ -126,11 +130,9 @@ export function revealFolder(
   const platform = opts.platform ?? process.platform;
   const pathExists = opts.pathExists ?? existsSync;
   if (!pathExists(dir)) return false;
-  const { cmd, args } = browserLaunchCommand(dir, { platform });
-  // revealFolder on win32 should use explorer for directories; keep dedicated mapping.
-  const win = platform === "win32" ? { cmd: "explorer", args: [dir] } : { cmd, args };
+  const cmd = platform === "darwin" ? "open" : platform === "win32" ? "explorer" : "xdg-open";
   const run = opts.spawn ?? spawn;
-  const child = run(win.cmd, win.args, { stdio: "ignore", detached: true });
+  const child = run(cmd, [dir], { stdio: "ignore", detached: true });
   child.on("error", () => undefined);
   child.unref();
   return true;

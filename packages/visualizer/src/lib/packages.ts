@@ -1,6 +1,6 @@
 import { packageNameFromPath } from "@wimb/graph-v1";
 import type { TreeNode } from "./types";
-import { isVendor, walkTree } from "./tree-utils";
+import { isVendor } from "./tree-utils";
 
 export interface PackageRow {
   package: string;
@@ -36,7 +36,8 @@ export function parsePackageRows(raw: unknown, limit = 25): PackageRow[] {
 
 /**
  * Aggregate node_modules packages from route trees when wins.json has no packages table.
- * Uses selfBytes per module; shared/truncated nodes still contribute their self bytes.
+ * Uses selfBytes per module. `shared`/`cycle` leaves repeat a module that is already
+ * expanded elsewhere in the same tree, so they are skipped to avoid counting it twice.
  */
 export function packagesFromTrees(
   routes: { route: string; totalBytes: number }[],
@@ -55,7 +56,7 @@ export function packagesFromTrees(
     const ancestors: TreeNode[] = [];
     const visit = (node: TreeNode) => {
       const pkg = node.path ? packageNameFromPath(node.path) : null;
-      if (pkg && node.selfBytes > 0) {
+      if (pkg && node.selfBytes > 0 && !node.shared && !node.cycle) {
         let e = perPkg.get(pkg);
         if (!e) perPkg.set(pkg, (e = { bytes: 0, importers: new Map() }));
         e.bytes += node.selfBytes;
@@ -109,14 +110,4 @@ export function resolvePackages(
 ): PackageRow[] {
   if (fromWins && fromWins.length > 0) return fromWins.slice(0, limit);
   return packagesFromTrees(routes, trees, limit);
-}
-
-/** Count packages under a tree (for tests / badges). */
-export function countPackagesInTree(root: TreeNode): number {
-  const names = new Set<string>();
-  walkTree(root, (n) => {
-    const pkg = n.path ? packageNameFromPath(n.path) : null;
-    if (pkg) names.add(pkg);
-  });
-  return names.size;
 }

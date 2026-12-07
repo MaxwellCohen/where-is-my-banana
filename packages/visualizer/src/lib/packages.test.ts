@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  countPackagesInTree,
   packagesFromTrees,
   parsePackageRows,
   resolvePackages,
@@ -62,7 +61,36 @@ describe("packagesFromTrees", () => {
       topImporter: "components/Chart.tsx",
     });
     expect(rows.some((r) => r.package === "tiny")).toBe(true);
-    expect(countPackagesInTree(root)).toBe(2);
+    expect(rows.find((r) => r.package === "tiny")).toMatchObject({ bytes: 100, topImporter: "app/page.tsx" });
+  });
+
+  it("does not double-count modules repeated as shared or cycle leaves", () => {
+    const again = (flag: "shared" | "cycle"): TreeNode => ({
+      ...n("recharts", "node_modules/recharts/index.js", 5000),
+      [flag]: true,
+    });
+    const page = n("page", "app/page.tsx", 50, [
+      n("Chart", "components/Chart.tsx", 100, [n("recharts", "node_modules/recharts/index.js", 5000)]),
+      n("Other", "components/Other.tsx", 100, [again("shared"), again("cycle")]),
+    ]);
+    const rows = packagesFromTrees([{ route: "/", totalBytes: 5250 }], { "/": page });
+    expect(rows).toEqual([
+      { package: "recharts", bytes: 5000, pct: 95.2, routes: 1, topImporter: "components/Chart.tsx" },
+    ]);
+  });
+
+  it("reports the largest route and counts every route that has the package", () => {
+    const tree = (bytes: number) =>
+      n("page", "app/page.tsx", 0, [n("lodash", "node_modules/lodash/index.js", bytes)]);
+    const rows = packagesFromTrees(
+      [
+        { route: "/a", totalBytes: 1000 },
+        { route: "/b", totalBytes: 400 },
+        { route: "/gone", totalBytes: 1 },
+      ],
+      { "/a": tree(100), "/b": tree(300) },
+    );
+    expect(rows).toEqual([{ package: "lodash", bytes: 300, pct: 75, routes: 2, topImporter: "app/page.tsx" }]);
   });
 
   it("prefers wins packages over derived ones", () => {

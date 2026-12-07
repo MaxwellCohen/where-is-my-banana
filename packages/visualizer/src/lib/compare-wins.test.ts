@@ -65,6 +65,7 @@ describe("compareWins", () => {
         { route: "/a", firstLoadBytes: 100 },
         { route: "/b", firstLoadBytes: 100 },
         { route: "/c", firstLoadBytes: 100 },
+        { route: "/same", firstLoadBytes: 100 },
       ],
       wins: [],
     });
@@ -74,11 +75,13 @@ describe("compareWins", () => {
         { route: "/a", firstLoadBytes: 90 },
         { route: "/b", firstLoadBytes: 150 },
         { route: "/c", firstLoadBytes: 99 },
+        { route: "/same", firstLoadBytes: 100 },
       ],
       wins: [],
     });
     const c = compareWins(before, after);
     expect(routesByImpact(c, 2).map((r) => r.route)).toEqual(["/b", "/a"]);
+    expect(routesByImpact(c).map((r) => r.route)).toEqual(["/b", "/a", "/c"]);
     expect(compareRouteDelta(-50, 10)).toBeLessThan(0);
     expect(compareRouteDelta(undefined, 5)).toBeLessThan(0);
   });

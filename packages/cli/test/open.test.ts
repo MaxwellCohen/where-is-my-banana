@@ -42,9 +42,16 @@ describe("open", () => {
     expect(payload.winsPrev.routes[0].firstLoadBytes).toBe(1);
     expect(payload.wins.routes).toEqual([]);
   });
-  it("omits winsPrev when wins.prev.json is absent", () => {
-    const payload = JSON.parse(gunzipSync(buildPayload(project())).toString());
+  it("omits winsPrev when wins.prev.json is absent, unreadable, or opted out", () => {
+    const root = project();
+    expect(JSON.parse(gunzipSync(buildPayload(root)).toString())).not.toHaveProperty("winsPrev");
+    writeFileSync(join(root, ".wimb/wins.prev.json"), "{not json");
+    const payload = JSON.parse(gunzipSync(buildPayload(root)).toString());
     expect(payload).not.toHaveProperty("winsPrev");
+    expect(payload.graph.schemaVersion).toBe(2);
+    writeFileSync(join(root, ".wimb/wins.prev.json"), JSON.stringify({ version: "2", routes: [], wins: [] }));
+    expect(JSON.parse(gunzipSync(buildPayload(root)).toString())).toHaveProperty("winsPrev");
+    expect(JSON.parse(gunzipSync(buildPayload(root, { prev: false })).toString())).not.toHaveProperty("winsPrev");
   });
   it("throws without data", () => {
     expect(() => buildPayload(mkdtempSync(join(tmpdir(), "wimb-empty-")))).toThrow(/wimb wins/);
@@ -130,7 +137,9 @@ describe("browserLaunchCommand / launchBrowser", () => {
     expect(spawned[0]).toEqual({ cmd: "open", args: ["/tmp/wimb"] });
     expect(revealFolder("C:\\wimb", { platform: "win32", pathExists: () => true, spawn })).toBe(true);
     expect(spawned[1]).toEqual({ cmd: "explorer", args: ["C:\\wimb"] });
+    expect(revealFolder("/tmp/wimb", { platform: "linux", pathExists: () => true, spawn })).toBe(true);
+    expect(spawned[2]).toEqual({ cmd: "xdg-open", args: ["/tmp/wimb"] });
     expect(revealFolder("/missing", { pathExists: () => false, spawn })).toBe(false);
-    expect(spawned).toHaveLength(2);
+    expect(spawned).toHaveLength(3);
   });
 });

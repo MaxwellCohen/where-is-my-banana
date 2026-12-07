@@ -545,7 +545,12 @@ const openCommand = defineCommand({
   async run({ args }) {
     try {
       const gz = buildPayload(resolve(args.cwd));
-      const inline = inlineUrl(args.url, gz);
+      let inline = inlineUrl(args.url, gz);
+      if (!inline) {
+        // Keep the link inline (works in every browser) when only the optional baseline pushes it over the limit.
+        inline = inlineUrl(args.url, buildPayload(resolve(args.cwd), { prev: false }));
+        if (inline) console.error("wimb: wins.prev.json left out to keep the link inline; use Open .wimb folder in the visualizer to compare.");
+      }
       if (inline) {
         console.log(args.launch !== false && inline.length > 2000 ? `wimb: opening visualizer (${(inline.length / 1024).toFixed(0)} KB link)` : `wimb: ${inline}`);
         if (args.launch !== false) launchBrowser(inline);
