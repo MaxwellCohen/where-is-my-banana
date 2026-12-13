@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { writeClipboard } from "@/lib/clipboard";
 import { buildAgentPrompt } from "@/lib/agent-prompt";
 
 export function CopyPromptButton() {
@@ -12,26 +13,7 @@ export function CopyPromptButton() {
 
   async function onCopy() {
     const text = buildAgentPrompt(origin);
-    let ok = true;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Fallback for older browsers / blocked clipboard
-      const ta = document.createElement("textarea");
-      try {
-        ta.value = text;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.left = "-9999px";
-        document.body.appendChild(ta);
-        ta.select();
-        ok = typeof document.execCommand === "function" && document.execCommand("copy");
-      } catch {
-        ok = false;
-      } finally {
-        ta.remove();
-      }
-    }
+    const ok = await writeClipboard(text);
     setCopied(ok ? "ok" : "fail");
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(null), 2000);
@@ -48,9 +30,12 @@ export function CopyPromptButton() {
       >
         {copied === "ok" ? "Copied!" : copied === "fail" ? "Copy failed" : "Copy prompt"}
       </button>
-      <pre className="prompt-text" tabIndex={0} aria-label="Agent prompt">
+      <details className="prompt-preview">
+        <summary>View prompt</summary>
+        <pre className="prompt-text" tabIndex={0} aria-label="Agent prompt">
         {buildAgentPrompt(origin)}
-      </pre>
+        </pre>
+      </details>
     </>
   );
 }

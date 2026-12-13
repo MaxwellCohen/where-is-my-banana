@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { writeClipboard } from "@/lib/clipboard";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "@/lib/format";
-import { editPrompt, routeExpectedBytes, type Win } from "@/lib/wins";
+import { editPrompt, expectedSavedBytes, routeExpectedBytes, type Win } from "@/lib/wins";
 
 interface Props {
   wins: Win[];
-  route: string;
+  route?: string;
   droppedWins?: number;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -19,6 +20,17 @@ export function WinsPanel({
   selectedId,
   onSelect,
 }: Props) {
+  const [query, setQuery] = useState("");
+  const [safety, setSafety] = useState("all");
+  const filtered = useMemo(() => {
+    if (route !== undefined) return wins;
+    const term = query.trim().toLowerCase();
+    return wins.filter((w) =>
+      (safety === "all" || w.safety === safety) &&
+      (!term || [w.edge.importer, w.edge.imported, w.edge.packageName, w.fixKind,
+        w.edit.summary, ...Object.keys(w.routes)].some((value) => value?.toLowerCase().includes(term)))
+    ).sort((a, b) => expectedSavedBytes(b) - expectedSavedBytes(a));
+  }, [wins, route, query, safety]);
   const [copied, setCopied] = useState<{ id: string; ok: boolean } | null>(
     null,
   );
@@ -26,12 +38,7 @@ export function WinsPanel({
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy(w: Win) {
-    let ok = true;
-    try {
-      await navigator.clipboard.writeText(editPrompt(w));
-    } catch {
-      ok = false;
-    }
+    const ok = await writeClipboard(editPrompt(w));
     setCopied({ id: w.id, ok });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(null), 1500);
@@ -57,12 +64,25 @@ export function WinsPanel({
   return (
     <>
       {warning}
+      {route === undefined && (
+        <div className="filters">
+          <input type="search" aria-label="Search wins" placeholder="Search routes, packages, files or fixes"
+            value={query} onChange={(e) => setQuery(e.target.value)} />
+          <select aria-label="Filter wins by safety" value={safety} onChange={(e) => setSafety(e.target.value)}>
+            <option value="all">All wins</option>
+            <option value="safe">Safe only</option>
+            <option value="needs-review">Needs review</option>
+          </select>
+          <span className="meta" role="status">{filtered.length} of {wins.length} wins</span>
+        </div>
+      )}
+      {!filtered.length && <p className="empty">No wins match these filters.</p>}
       <ul className="wins-list">
-        {wins.map((w) => {
+        {filtered.map((w) => {
           const active = w.id === selectedId;
           const routes = Object.keys(w.routes);
-          const shown = routeExpectedBytes(w, route);
-          const measured = w.routes[route] ?? 0;
+          const shown = route === undefined ? expectedSavedBytes(w) : routeExpectedBytes(w, route);
+          const measured = route === undefined ? w.totalSavedBytes : w.routes[route] ?? 0;
           return (
             <li key={w.id} className={active ? "win active" : "win"}>
               <button

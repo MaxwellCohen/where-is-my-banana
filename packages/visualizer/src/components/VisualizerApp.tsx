@@ -28,6 +28,7 @@ import {
   compareWinsForRoute,
   firstLoadBytes,
   loadWinsFromFile,
+  parseWinsReport,
   nextSafeWin,
   safeSavings,
   winsForRoute,
@@ -36,7 +37,7 @@ import {
 } from "@/lib/wins";
 
 type ViewMode = "importers" | "tree" | "treemap" | "icicle" | "sunburst" | "ornaments" | "routes";
-type RouteSort = "size" | "delta";
+type RouteSort = "size" | "delta" | "name" | "modules";
 
 const VIEWS: { id: ViewMode; label: string }[] = [
   { id: "importers", label: "Sorted files" },
@@ -63,7 +64,8 @@ export function VisualizerApp() {
   const [selected, setSelected] = useState("/");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [wins, setWins] = useState<WinsReport | null>(null);
+  const [report, setWins] = useState<WinsReport | null>(null);
+  const wins = side === "client" ? report : null;
   const [prevWins, setPrevWins] = useState<WinsReport | null>(null);
   const [fromLink, setFromLink] = useState(false);
   const [winId, setWinId] = useState<string | null>(null);
@@ -76,8 +78,11 @@ export function VisualizerApp() {
 
   const uploadId = useRef(0);
   const launchRead = useRef(false);
-  const winsId = useRef(0);
-  const prevWinsId = useRef(0);
+  const [revision, setRevision] = useState(0);
+  const [demo, setDemo] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [fileSort, setFileSort] = useState<"pullBytes" | "selfBytes" | "routeCount">("pullBytes");
 
   const bundle = useMemo(
     () => (graph ? sideBundle(graph, side) : { routes: [], trees: {} }),
@@ -161,12 +166,28 @@ export function VisualizerApp() {
   }
 
   function switchSide(next: BundleSide) {
+    setWinId(null);
+    setZoomId(null);
+    if (next === "server" && routeSort === "delta") setRouteSort("size");
     setSide(next);
     if (!graph) return;
     const nextBundle = sideBundle(graph, next);
     if (!nextBundle.trees[selected] && nextBundle.routes[0]) {
       setSelected(nextBundle.routes[0].route);
     }
+  }
+
+  function openGraph(next: VizGraph, report: WinsReport | null) {
+    const nextSide = sideBundle(next, "server").routes.length &&
+      (side === "server" || !sideBundle(next, "client").routes.length) ? "server" : "client";
+    setGraph(next);
+    setSide(nextSide);
+    selectRoute(sideBundle(next, nextSide).routes[0]?.route ?? "/");
+    setWins(report);
+    setOnlyWins(false);
+    setRouteQuery("");
+    setFileQuery("");
+    setRouteSort("size");
   }
 
   useEffect(() => {
@@ -178,11 +199,8 @@ export function VisualizerApp() {
     loadLaunchPayloadFromHash(window.location.hash)
       .then((p) => {
         if (!p || id !== uploadId.current) return;
-        if (p.graph) {
-          setGraph(p.graph);
-          setSelected(sideBundle(p.graph, "client").routes[0]?.route ?? "/");
-        }
-        setWins(p.wins ?? null);
+        if (p.graph) openGraph(p.graph, p.wins ?? null);
+        else setWins(p.wins ?? null);
         setPrevWins(p.winsPrev ?? null);
         setFromLink(true);
         // Drop the (possibly huge) data from the address bar once loaded.
@@ -196,74 +214,81 @@ export function VisualizerApp() {
       });
   }, []);
 
-  async function onUpload(file: File | null) {
-    if (!file) return;
+  async function showDemo() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/demo-wins.json");
+      if (!response.ok) throw new Error("Could not load the example report.");
+      setWins(parseWinsReport(await response.json()));
+      setDemo(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadFiles(file: File | null, report?: File, previous?: File) {
+    if (busy || (!file && !report && !previous)) return;
     const id = ++uploadId.current;
     setBusy(true);
     setError(null);
     try {
-      const next = await loadGraphFromFile(file);
+      const [next, results, prior] = await Promise.all([
+        file ? loadGraphFromFile(file) : null,
+        report ? loadWinsFromFile(report) : null,
+        previous ? loadWinsFromFile(previous) : null,
+      ]);
       if (id !== uploadId.current) return;
-      setGraph(next);
-      setZoomId(null);
-      setWinId(null);
-      setWins(null);
-      setPrevWins(null);
-      setFromLink(false);
-      setSelected(sideBundle(next, side).routes[0]?.route ?? "/");
+      if (!file && !report) {
+        setPrevWins(prior);
+        return;
+      }
+      setPrevWins(prior ?? (!graph && !demo && !report ? prevWins : null));
+      if (report || graph || demo) setFromLink(false);
+      if (!prior && routeSort === "delta") setRouteSort("size");
+      setDemo(false);
+      setShowFiles(false);
+      setRevision(id);
+      if (next) openGraph(next, results ?? (!graph && !demo ? wins : null));
+      else {
+        setWins(results);
+        setWinId(null);
+        setOnlyWins(false);
+        if (graph && side === "server" && sideBundle(graph, "client").routes.length) switchSide("client");
+      }
     } catch (err) {
-      if (id !== uploadId.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+      if (id === uploadId.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (id === uploadId.current) setBusy(false);
     }
   }
 
-  async function onFolder(files: FileList | null) {
+  function onFolder(files: FileList | null) {
     if (!files?.length) return;
-    // Top-level files of the picked folder only (webkitRelativePath = "<dir>/<name>").
-    const top = (name: string) =>
-      Array.from(files).find((f) => f.webkitRelativePath.split("/").length === 2 && f.name === name);
-    const graphFile = top("bundle-graph.json");
-    if (!graphFile) {
-      setError("No bundle-graph.json in that folder. Pick the .wimb folder (run `wimb wins` first).");
+    const top = Array.from(files).filter((f) => f.webkitRelativePath.split("/").length === 2);
+    const file = top.find((f) => f.name === "bundle-graph.json");
+    if (!file) {
+      setError("No bundle-graph.json in that folder. Pick the .wimb folder or open wins.json directly.");
       return;
     }
-    await onUpload(graphFile);
-    const winsFile = top("wins.json");
-    if (winsFile) await onWins(winsFile);
-    const prevFile = top("wins.prev.json");
-    if (prevFile) await onPrevWins(prevFile);
+    void loadFiles(file, top.find((f) => f.name === "wins.json"), top.find((f) => f.name === "wins.prev.json"));
   }
 
-  async function onWins(file: File | null) {
-    if (!file) return;
-    const id = ++winsId.current;
-    setError(null);
-    try {
-      const next = await loadWinsFromFile(file);
-      if (id !== winsId.current) return;
-      setWins(next);
-      setFromLink(false);
-      setWinId(null);
-    } catch (err) {
-      if (id !== winsId.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+  function onDrop(files: File[]) {
+    const report = files.find((f) => f.name === "wins.json");
+    const previous = files.find((f) => f.name === "wins.prev.json");
+    const graphs = files.filter((f) => f !== report && f !== previous);
+    if (previous && !report && (!wins || graphs.length || demo)) {
+      setError("Open wins.json before adding a previous report.");
+      return;
     }
-  }
-
-  async function onPrevWins(file: File | null) {
-    if (!file) return;
-    const id = ++prevWinsId.current;
-    setError(null);
-    try {
-      const next = await loadWinsFromFile(file);
-      if (id !== prevWinsId.current) return;
-      setPrevWins(next);
-    } catch (err) {
-      if (id !== prevWinsId.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+    if (graphs.length > 1 || graphs.some((f) => !/\.(jsonl?|gz|gzip)$/i.test(f.name))) {
+      setError("Drop one graph and optionally wins.json. For folders, use Open .wimb folder.");
+      return;
     }
+    void loadFiles(graphs[0] ?? null, report, previous);
   }
 
   const routeWins = useMemo(() => winsForRoute(wins, selected), [wins, selected]);
@@ -308,11 +333,15 @@ export function VisualizerApp() {
           a.route.localeCompare(b.route),
       );
     }
-    return filtered;
+    if (routeSort === "name") return filtered.sort((a, b) => a.route.localeCompare(b.route));
+    if (routeSort === "modules") return filtered.sort((a, b) => b.moduleCount - a.moduleCount);
+    return filtered.sort((a, b) => b.totalBytes - a.totalBytes);
   }, [listedRoutes, deferredRouteQuery, routeSort, comparison, deltaByRoute]);
   const shownImporters = useMemo(
-    () => importers.filter((row) => fileMatches(row.label, row.path, deferredFileQuery)),
-    [importers, deferredFileQuery],
+    () => importers.filter((row) => fileMatches(row.label, row.path, deferredFileQuery) ||
+      row.topDeps?.some((dep) => fileMatches(dep.label, dep.path, deferredFileQuery)))
+      .sort((a, b) => b[fileSort] - a[fileSort]),
+    [importers, deferredFileQuery, fileSort],
   );
   const queryHits = useMemo(
     () => (tree && deferredFileQuery.trim() ? collectQueryHits(tree, deferredFileQuery) : undefined),
@@ -329,8 +358,8 @@ export function VisualizerApp() {
   }, [deferredRouteQuery, visibleRoutes, selected]);
 
   useEffect(() => {
-    if (winId && !sortedWins.some((w) => w.id === winId)) setWinId(null);
-  }, [sortedWins, winId]);
+    if (graph && winId && !sortedWins.some((w) => w.id === winId)) setWinId(null);
+  }, [graph, sortedWins, winId]);
   const flBytes = firstLoadBytes(wins, selected);
   const saveBytes = safeSavings(wins, selected);
   const selectedDelta = comparison ? deltaForRoute(comparison, selected) : undefined;
@@ -344,19 +373,46 @@ export function VisualizerApp() {
   }
 
   return (
-    <div className="shell" aria-busy={busy || undefined}>
+    <div className="shell" aria-busy={busy || undefined}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        if (!busy) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (!busy) onDrop(Array.from(e.dataTransfer.files));
+      }}
+    >
+      {dragging && <div className="drop-overlay">Drop a graph, wins.json, or both</div>}
+
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <header className={graph ? "hero compact" : "hero"}>
+      <header className={graph || wins ? "hero compact" : "hero"}>
         <p className="brand">Where Is My Banana</p>
-        {graph ? null : <h1>Bundle forest</h1>}
-        {graph ? null : <p className="lede">
+        {graph || wins ? null : <h1>Bundle forest</h1>}
+        {graph || wins ? null : <p className="lede">
           See which of <em>your</em> files pull the most into a route. Copy the agent prompt, build a
           forest locally, then open the JSON here — parsed in this browser only.
         </p>}
-        <div className="upload" role="group" aria-label="Load graph and wins">
-          {graph ? null : <CopyPromptButton />}
+        {(graph || wins) && (
+          <button type="button" className="file-toggle" aria-expanded={showFiles}
+            aria-controls="open-files" onClick={() => setShowFiles(!showFiles)}>
+            {showFiles ? "Hide file controls" : "Files"}
+          </button>
+        )}
+        <div id="open-files" role="group" aria-label="Load graph and wins" className={showFiles ? "upload visible" : "upload"}>
+          {graph || wins ? null : <CopyPromptButton />}
+          {!graph && !wins && (
+            <button type="button" className="copy-prompt-btn" disabled={busy} onClick={showDemo}>
+              Try example report
+            </button>
+          )}
           <label className="upload-btn" title="On macOS press Cmd+Shift+. in the dialog to show hidden folders">
             Open .wimb folder
             <input
@@ -375,31 +431,31 @@ export function VisualizerApp() {
             {busy ? "Parsing…" : "Open bundle-graph.json"}
             <input
               type="file"
-              accept=".jsonl,.gz,.json,.jsonl.gz"
+              accept=".jsonl,.gz,.gzip,.json,.jsonl.gz"
               disabled={busy}
               aria-label="Open bundle-graph.json"
               onChange={(e) => {
                 const input = e.currentTarget;
-                void onUpload(input.files?.[0] ?? null);
+                void loadFiles(input.files?.[0] ?? null);
                 input.value = "";
               }}
             />
           </label>
 
           <label className="upload-btn">
-            {wins ? `wins.json (${wins.wins.length})` : "Open wins.json"}
+            {report ? `wins.json (${report.wins.length})` : "Open wins.json"}
             <input
               type="file"
-              accept=".json"
+              accept=".json" disabled={busy}
               aria-label="Open wins.json"
               onChange={(e) => {
                 const input = e.currentTarget;
-                void onWins(input.files?.[0] ?? null);
+                void loadFiles(null, input.files?.[0]);
                 input.value = "";
               }}
             />
           </label>
-          {wins ? (
+          {wins && !demo ? (
             <label
               className="upload-btn upload-btn-secondary"
               title="Usually .wimb/wins.prev.json from verify --init or a previous wins run"
@@ -407,25 +463,43 @@ export function VisualizerApp() {
               {prevWins ? "Previous loaded" : "Compare previous…"}
               <input
                 type="file"
-                accept=".json"
+                accept=".json" disabled={busy}
                 aria-label="Open previous wins.json to compare"
                 onChange={(e) => {
                   const input = e.currentTarget;
-                  void onPrevWins(input.files?.[0] ?? null);
+                  void loadFiles(null, undefined, input.files?.[0]);
                   input.value = "";
                 }}
               />
             </label>
           ) : null}
+          {(graph || wins) && (
+            <button type="button" className="copy-prompt-btn" disabled={busy} onClick={() => {
+              setShowFiles(false);
+              setGraph(null);
+              setPrevWins(null);
+              setFromLink(false);
+              setSafeWinsOnly(false);
+              setFileSort("pullBytes");
+              setWins(null);
+              setDemo(false);
+              setWinId(null);
+              setSide("client");
+              setView("importers");
+              setError(null);
+              setAppOnly(true);
+              setRouteSort("size");
+            }}>Close analysis</button>
+          )}
           <span className="meta" aria-live="polite">
             {busy
               ? "Parsing…"
               : graph
                 ? `snapshot ${graph.meta.snapshotName ?? "local"} · ${bundle.routes.length} routes · ${side}`
-                : "waiting for a graph"}
+                : wins ? `${wins.routes.length} routes · ${wins.byteSource}` : "Drop a graph or wins.json here"}
           </span>
         </div>
-        {graph ? null : <p className="privacy">Nothing is uploaded or stored on the server. Graphs never leave your device.</p>}
+        {graph || wins ? null : <p className="privacy">Nothing is uploaded or stored on the server. Graphs never leave your device.</p>}
         {error ? <p className="error" role="alert">{error}</p> : null}
         {fromLink ? (
           <p className="hint link-notice">
@@ -440,6 +514,7 @@ export function VisualizerApp() {
                 type="button"
                 className={side === "client" ? "active" : undefined}
                 aria-pressed={side === "client"}
+                disabled={!sideBundle(graph, "client").routes.length}
                 onClick={() => switchSide("client")}
               >
                 Client
@@ -449,11 +524,11 @@ export function VisualizerApp() {
                 className={side === "server" ? "active" : undefined}
                 aria-pressed={side === "server"}
                 onClick={() => switchSide("server")}
-                disabled={!hasServer && graph.schemaVersion === 1}
+                disabled={!hasServer}
                 title={
-                  hasServer || graph.schemaVersion === 2
+                  hasServer
                     ? "Server / RSC JS attribution"
-                    : "Rebuild viz graph for server side (schema v2)"
+                    : "No server routes in this graph"
                 }
               >
                 Server
@@ -486,7 +561,16 @@ export function VisualizerApp() {
         ) : null}
       </header>
 
-      {!graph ? (
+      {!graph && wins ? (
+        <main id="main" tabIndex={-1} key={revision} className="main">
+          <h2>{demo ? "Example report" : "All wins"}</h2>
+          <p className="hint">{demo ? "Select a saving to see the import chain and suggested edit." :
+            "Open the matching graph to explore savings by route."}</p>
+          {comparison && <ComparePanel comparison={comparison} onSelectWin={(win) => setWinId(win.id)}
+            onClear={() => setPrevWins(null)} />}
+          <WinsPanel wins={wins.wins} droppedWins={wins.droppedWins} selectedId={winId} onSelect={setWinId} />
+        </main>
+      ) : !graph ? (
         <main id="main" className="empty empty-hero" tabIndex={-1}>
           <p>
             No graph loaded. Use <strong>Copy prompt</strong> in your editor, then{" "}
@@ -525,26 +609,20 @@ export function VisualizerApp() {
                 Only routes with wins
               </label>
             ) : null}
-            {comparison ? (
-              <div className="seg route-sort" role="group" aria-label="Sort routes">
-                <button
-                  type="button"
-                  className={routeSort === "size" ? "active" : undefined}
-                  aria-pressed={routeSort === "size"}
-                  onClick={() => setRouteSort("size")}
-                >
-                  By size
-                </button>
-                <button
-                  type="button"
-                  className={routeSort === "delta" ? "active" : undefined}
-                  aria-pressed={routeSort === "delta"}
-                  onClick={() => setRouteSort("delta")}
-                >
-                  By delta
-                </button>
-              </div>
-            ) : null}
+            <div className="filters">
+              <select aria-label="Sort routes" value={routeSort} onChange={(e) => setRouteSort(e.target.value as RouteSort)}>
+                <option value="size">Largest first</option>
+                <option value="name">Route A–Z</option>
+                <option value="modules">Most modules</option>
+                {comparison && <option value="delta">By delta</option>}
+              </select>
+              {(routeQuery || onlyWins) && (
+                <button type="button" className="show-more" onClick={() => {
+                  setRouteQuery("");
+                  setOnlyWins(false);
+                }}>Clear route filters</button>
+              )}
+            </div>
             {visibleRoutes.length === 0 ? (
               <p className="empty" role="status">No routes match.</p>
             ) : (
@@ -673,7 +751,7 @@ export function VisualizerApp() {
             ) : null}
           </aside>
 
-          <main className="main" id="main" tabIndex={-1} aria-label={`Route ${selected}`}>
+          <main key={revision} className="main" id="main" tabIndex={-1} aria-label={`Route ${selected}`}>
             {wins ? (
               <div className="route-head">
                 <strong>{selected}</strong>
@@ -705,7 +783,7 @@ export function VisualizerApp() {
               <input
                 className="file-search"
                 type="search"
-                placeholder={view === "importers" ? "Filter files…" : "Find in this route…"}
+                placeholder={view === "importers" ? "Filter files and top dependencies…" : "Find in this route…"}
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
                 aria-label={view === "importers" ? "Filter files" : "Find a module in this route"}
@@ -714,26 +792,34 @@ export function VisualizerApp() {
             {view === "importers" ? (
               <>
                 <p className="hint">
-                  Sorted by <strong>pulls in</strong> — import-graph closure weight on{" "}
+                  <strong>Pulls in</strong> includes transitive imports on{" "}
                   <code>{selected}</code> ({side}). Expand a row to see the heaviest modules that
                   file drags in.
                   {deferredFileQuery.trim() ? ` ${shownImporters.length} of ${importers.length} files.` : ""}
                 </p>
+                <div className="filters">
+                  <select aria-label="Sort files" value={fileSort} onChange={(e) => setFileSort(e.target.value as typeof fileSort)}>
+                    <option value="pullBytes">Largest pull first</option>
+                    <option value="selfBytes">Largest self first</option>
+                    <option value="routeCount">Most routes</option>
+                  </select>
+                </div>
                 {shownImporters.length === 0 ? (
                   <p className="empty" role="status">No files match this filter.</p>
                 ) : (
-                  <ImporterTable rows={shownImporters} listKey={`${side}:${selected}`} />
+                  <ImporterTable rows={shownImporters} listKey={`${side}:${selected}:${fileSort}`} />
                 )}
               </>
             ) : view === "ornaments" ? (
               <RouteGraph
+                key={side}
                 routes={visibleRoutes}
                 trees={bundle.trees}
                 selected={selected}
                 onSelect={selectRoute}
               />
             ) : view === "routes" ? (
-              <RoutesChart routes={visibleRoutes} selected={selected} onSelect={selectRoute} />
+              <RoutesChart key={side} bundle={bundle} routes={visibleRoutes} selected={selected} onSelect={selectRoute} />
             ) : view === "treemap" || view === "icicle" || view === "sunburst" ? (
               zoomRoot ? (
                 <>
@@ -743,17 +829,17 @@ export function VisualizerApp() {
                     </span>
                     {zoomId && zoomRoot !== tree ? (
                       <button type="button" onClick={() => setZoomId(null)}>
-                        Reset zoom
+                        Back to route
                       </button>
                     ) : null}
-                    <span>Click a block to zoom in; hover for details. Slices under 0.4% hidden.</span>
+                    <span>Select a block to explore its imports. Hover for details.</span>
                   </div>
                   {view === "treemap" ? (
-                    <TreemapView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <TreemapView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   ) : view === "icicle" ? (
-                    <IcicleView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <IcicleView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   ) : (
-                    <SunburstView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <SunburstView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   )}
                 </>
               ) : (

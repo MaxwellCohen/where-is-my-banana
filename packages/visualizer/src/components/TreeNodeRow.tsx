@@ -73,7 +73,7 @@ export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, 
     <li className="tree-node">
       <div
         className={`tree-row${kind === "hit" ? " win-hit" : selfMatch ? " search-hit" : kind === "chain" ? " win-chain-hit" : ""}`}
-        style={{ paddingLeft: `${depth * 1.1}rem` }}>
+        style={{ paddingLeft: `min(${depth * 1.1}rem, 20%)` }}>
         <span className="tree-name">
           <button
             type="button"
@@ -96,7 +96,7 @@ export const TreeNodeRow = memo(function TreeNodeRow({ node, depth, routeTotal, 
           </span>
           {node.kind === "module" ? <CopyPath path={node.path ?? node.id} /> : null}
         </span>
-        <span className="tree-metric" title="Self attributed client bytes">
+        <span className="tree-metric" title="Self attributed bytes">
           {formatBytes(node.selfBytes)}
         </span>
         <span className="tree-metric" title="Subtree total">

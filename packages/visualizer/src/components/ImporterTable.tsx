@@ -82,6 +82,8 @@ function ImporterRowView({
 export function ImporterTable({ rows, listKey = "" }: Props) {
   const [open, setOpen] = useState<string | null>(rows[0]?.path ?? null);
   const [scrollTop, setScrollTop] = useState(0);
+  const [compact, setCompact] = useState(false);
+  const [limit, setLimit] = useState(100);
   const [viewport, setViewport] = useState(600);
   const scroller = useRef<HTMLUListElement>(null);
 
@@ -95,7 +97,10 @@ export function ImporterTable({ rows, listKey = "" }: Props) {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const measure = () => setViewport(el.clientHeight || 600);
+    const measure = () => {
+      setViewport(el.clientHeight || 600);
+      setCompact(el.clientWidth <= 39 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(el);
@@ -113,7 +118,8 @@ export function ImporterTable({ rows, listKey = "" }: Props) {
   );
   const openHasDeps = openIndex >= 0 && (rows[openIndex]?.topDeps?.length ?? 0) > 0;
   // Expanded rows have variable height; fixed-row windowing would jump. Fall back while open.
-  const windowed = rows.length >= IMPORTER_VIRTUALIZE_AFTER && !openHasDeps;
+  useEffect(() => setLimit(100), [rows]);
+  const windowed = !compact && rows.length >= IMPORTER_VIRTUALIZE_AFTER && !openHasDeps;
   const range = windowed
     ? virtualRange(rows.length, scrollTop, viewport, IMPORTER_ROW_HEIGHT, IMPORTER_OVERSCAN, openIndex)
     : { start: 0, end: rows.length, offset: 0, height: 0 };
@@ -129,7 +135,7 @@ export function ImporterTable({ rows, listKey = "" }: Props) {
     setScrollTop(e.currentTarget.scrollTop);
   }
 
-  const slice = windowed ? rows.slice(range.start, range.end) : rows;
+  const slice = windowed ? rows.slice(range.start, range.end) : compact ? rows.slice(0, limit) : rows;
 
   return (
     <div className="importer-wrap">
@@ -155,6 +161,11 @@ export function ImporterTable({ rows, listKey = "" }: Props) {
             onToggle={() => setOpen(open === row.path ? null : row.path)}
           />
         ))}
+        {compact && limit < rows.length && (
+          <li><button className="show-more" type="button" onClick={() => setLimit(limit + 100)}>
+            Show {Math.min(100, rows.length - limit)} more files
+          </button></li>
+        )}
         {windowed && bottomPad > 0 ? (
           <li className="importer-spacer" style={{ height: bottomPad }} aria-hidden />
         ) : null}

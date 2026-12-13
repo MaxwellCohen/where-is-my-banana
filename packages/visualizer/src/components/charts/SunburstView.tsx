@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { ZoomableSvg } from "./ZoomableSvg";
 import { formatBytes } from "@/lib/format";
 import { layoutPartition, nodeColor } from "@/lib/viz-layout";
 import { buttonProps } from "@/lib/a11y";
@@ -24,7 +25,7 @@ export function SunburstView({ root, onZoom }: { root: TreeNode; onZoom: (n: Tre
   const arcs = useMemo(() => layoutPartition(root, RINGS), [root]);
   const ring = (R - 50) / (RINGS + 1);
   return (
-    <svg className="chart chart-square" viewBox={`0 0 ${SIZE} ${SIZE}`} role="group" aria-label={`Sunburst of ${root.label}, ${formatBytes(root.totalBytes)}, ${arcs.length} arcs`}>
+    <ZoomableSvg key={root.id} width={SIZE} height={SIZE} className="chart chart-square" label={`Sunburst of ${root.label}, ${formatBytes(root.totalBytes)}, ${arcs.length} arcs`}>
       {arcs.map(({ node, depth, a0, a1 }) => (
         <path
           key={`${node.id}:${depth}:${a0}`}
@@ -43,6 +44,6 @@ export function SunburstView({ root, onZoom }: { root: TreeNode; onZoom: (n: Tre
       <text x={R} y={R + 14} textAnchor="middle" className="chart-label chart-center">
         {formatBytes(root.totalBytes)}
       </text>
-    </svg>
+    </ZoomableSvg>
   );
 }

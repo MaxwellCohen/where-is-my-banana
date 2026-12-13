@@ -105,20 +105,20 @@ export async function loadGraphFromFile(
   const buf = await file.arrayBuffer();
 
   try {
-    if (name.endsWith(".json") && !name.endsWith(".jsonl") && !name.includes(".jsonl.")) {
+    const text =
+      name.endsWith(".gz") || name.endsWith(".gzip")
+        ? await gunzipToText(buf, maxOut)
+        : new TextDecoder().decode(buf);
+
+    if (name.replace(/\.g(?:zip|z)$/, "").endsWith(".json") && !name.includes(".jsonl.")) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(new TextDecoder().decode(buf));
+        parsed = JSON.parse(text);
       } catch {
         throw new Error("File is not valid JSON");
       }
       return validateVizGraph(parsed);
     }
-
-    const text =
-      name.endsWith(".gz") || name.endsWith(".gzip")
-        ? await gunzipToText(buf, maxOut)
-        : new TextDecoder().decode(buf);
 
     return buildDualRouteForest(parseGraphV1Jsonl(text));
   } catch (err) {
