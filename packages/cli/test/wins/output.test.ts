@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { formatWinsTerminal, shortPath, writeWins } from "../../src/wins/output.js";
+import { filterReportByRoute, formatWinsTerminal, shortPath, writeWins } from "../../src/wins/output.js";
 import type { WinsReport } from "../../src/wins/types.js";
 
 const report: WinsReport = {
@@ -44,7 +44,31 @@ describe("wins output", () => {
     expect(t).toContain("25.0%");
     expect(t).toContain("app");
     expect(t).toContain("lazy");
+    expect(t).toContain("#1 Lazy-load Chart");
     expect(t).not.toContain("\t");
+  });
+
+  it("filters the printed report to routes containing a substring", () => {
+    const wide: WinsReport = {
+      ...report,
+      routes: [
+        { route: "/", firstLoadBytes: 100 },
+        { route: "/dashboard", firstLoadBytes: 200 },
+      ],
+      wins: [
+        report.wins[0],
+        {
+          ...report.wins[0],
+          id: "lazy:dash:chart",
+          routes: { "/dashboard": 8000 },
+        },
+      ],
+    };
+    const shown = filterReportByRoute(wide, "Dash");
+    expect(shown.routes.map((r) => r.route)).toEqual(["/dashboard"]);
+    expect(shown.wins.map((w) => w.id)).toEqual(["lazy:dash:chart"]);
+    expect(filterReportByRoute(wide, "  ").wins).toHaveLength(2);
+    expect(wide.routes).toHaveLength(2);
   });
 
   it("shortens pnpm paths", () => {
@@ -64,5 +88,14 @@ describe("wins output", () => {
     expect(md.indexOf("## Top wins")).toBeGreaterThan(-1);
     expect(md).toContain("page.tsx -> a.tsx -> chart.tsx");
     expect(md).toContain("dynamic(() => import('./chart'))");
+  });
+
+  it("marks every line of a multi-line import block in wins.md", () => {
+    const root = mkdtempSync(join(tmpdir(), "wimb-wins-"));
+    const win = { ...report.wins[0], edit: { ...report.wins[0].edit, originalImport: "import { a } from 'p/a'\nimport { b } from 'p/b'", replacementImport: "const { a } = await import('p/a');\nconst { b } = await import('p/b');" } };
+    writeWins(root, { ...report, wins: [win] });
+    expect(readFileSync(join(root, ".wimb/wins.md"), "utf-8")).toContain(
+      ["```ts", "- import { a } from 'p/a'", "- import { b } from 'p/b'", "+ const { a } = await import('p/a');", "+ const { b } = await import('p/b');", "```"].join("\n"),
+    );
   });
 });

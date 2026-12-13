@@ -6,7 +6,7 @@ import { buildDualRouteForest } from "@wimb/graph-v1";
 import type { ParsedGraph } from "@wimb/graph-v1";
 import { writeVizGraph, writeVizFile } from "./viz.js";
 import { existsSync, readFileSync } from "node:fs";
-import { FlagError, parseAuditChecks, parseExitThreshold, parseFailOn, parseFormats, parseNumberFlag, parseTop, validateWinsReport } from "./index-flags.js";
+import { FlagError, collectFlag, parseAuditChecks, parseExitThreshold, parseFailOn, parseFormats, parseNumberFlag, parseTop, validateWinsReport } from "./index-flags.js";
 import { collectFindings, runAudit } from "./audit/index.js";
 import { formatAuditTerminal, writeAudit } from "./audit/output.js";
 import { applyFixes, formatFixSummary } from "./audit/fix.js";
@@ -14,13 +14,13 @@ import { makeBaseline, readBaseline, writeBaseline } from "./audit/baseline.js";
 import { runLive, writeLive, formatTerminal } from "./live/index.js";
 import { DEFAULT_UA, MOBILE_UA } from "./live/net.js";
 import { loadConfig } from "./config.js";
-import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, serveOnce } from "./open.js";
+import { DEFAULT_VISUALIZER_URL, buildPayload, inlineUrl, launchBrowser, revealFolder, serveOnce } from "./open.js";
 import { runWins, runNextAnalyze, loadGraph } from "./wins/index.js";
 import { formatWhy, whyReport } from "./why/index.js";
 import { buildRouteGraph, type RouteGraph } from "./wins/reach.js";
 import { formatPackageTable, packageTable } from "./wins/packages.js";
 import { isViteProject } from "./sources/vite.js";
-import { formatWinsTerminal, writeWins } from "./wins/output.js";
+import { filterReportByRoute, formatWinsTerminal, writeWins } from "./wins/output.js";
 import { checkBudget, compareWins } from "./wins/compare.js";
 import { acceptBaseline, applyRevert, judge, planRevert, recordVerify, snapshotFileState, winFiles, wimbPath } from "./wins/verify.js";
 import type { WinsReport } from "./wins/types.js";
@@ -68,10 +68,11 @@ const scanCommand = defineCommand({
       description: "Omit AST and JSX trees from forest.json entries",
       default: false,
     },
-    "no-ast": {
+    ast: {
       type: "boolean",
-      description: "Alias for --forest-compact",
-      default: false,
+      description: "Include AST and JSX trees in forest.json",
+      negativeDescription: "Alias for --forest-compact",
+      default: true,
     },
   },
   async run({ args }) {
@@ -94,7 +95,7 @@ const scanCommand = defineCommand({
         : undefined,
       formats,
       exitThreshold,
-      forestCompact: args["forest-compact"] || args["no-ast"],
+      forestCompact: args["forest-compact"] || args.ast === false,
     });
     process.stdout.write("", () => process.exit(code));
   },
@@ -303,7 +304,7 @@ const verifyCommand = defineCommand({
     accept: { type: "boolean", description: "On success, rotate the baseline (wins.json -> wins.prev.json)", default: false },
     json: { type: "boolean", description: "Print the verdict as JSON", default: false },
   },
-  async run({ args }) {
+  async run({ args, rawArgs }) {
     const projectRoot = resolve(args.cwd);
     let exitCode = 0;
     try {
@@ -348,7 +349,7 @@ const verifyCommand = defineCommand({
         if (v.status === "failed") {
           exitCode = 1;
           if (args.revert) {
-            const files = [...winFiles(win), ...listFlag(args.files)];
+            const files = [...winFiles(win), ...listFlag(collectFlag(rawArgs, "files"))];
             if (files.length === 0) console.error("wimb verify: --revert needs --win <id> or --files <path>; nothing reverted");
             else {
               const plan = planRevert(projectRoot, files, args["force-revert"]);
@@ -382,6 +383,7 @@ const winsCommand = defineCommand({
     vite: { type: "boolean", description: "Analyze a Vite app via an in-process build (auto-detected when vite is a dependency and next is not)" },
     "min-bytes": { type: "string", description: "Drop edges saving fewer bytes than this" },
     top: { type: "string", description: "Number of wins to print", default: "10" },
+    route: { type: "string", description: "Only print routes (and wins on them) containing this substring. .wimb/wins.json stays complete; budgets still cover every route" },
     json: { type: "boolean", description: "Print WinsReport JSON to stdout", default: false },
     packages: { type: "boolean", description: "Print the node_modules package table (top 25 in client first-load)", default: false },
     compare: { type: "string", description: "Previous wins.json to compare against" },
@@ -440,24 +442,37 @@ const winsCommand = defineCommand({
     } catch (err) {
       console.error(`wimb: skipped bundle-graph.json: ${(err as Error).message}`);
     }
-    if (args.json) console.log(JSON.stringify(report, null, 2));
+    const shown = args.route ? filterReportByRoute(report, args.route) : report;
+    if (args.json) console.log(JSON.stringify(shown, null, 2));
     else {
-      console.log(formatWinsTerminal(report, { top, packages: args.packages }));
+      console.log(formatWinsTerminal(shown, { top, packages: args.packages }));
       console.log(`\nwimb: wrote ${jsonPath}, ${mdPath} and ${vizPath}`);
+    }
+    if (args.route) {
+      console.error(
+        shown.routes.length
+          ? `wimb: showing ${shown.routes.length} of ${report.routes.length} routes matching '${args.route}' (.wimb/wins.json is the full report)`
+          : `wimb: no routes match '${args.route}'`,
+      );
     }
     if (prev) {
       const cmp = compareWins(prev, report);
+      const q = args.route?.trim().toLowerCase();
+      const touches = (routes: Record<string, number>) => !q || Object.keys(routes).some((r) => r.toLowerCase().includes(q));
+      const deltas = q ? cmp.routes.filter((r) => r.route.toLowerCase().includes(q)) : cmp.routes;
+      const resolved = q ? cmp.resolved.filter((w) => touches(w.routes)) : cmp.resolved;
+      const introduced = q ? cmp.introduced.filter((w) => touches(w.routes)) : cmp.introduced;
       console.error("wimb: first-load delta vs previous");
-      for (const r of cmp.routes)
+      for (const r of deltas)
         console.error(
           `  ${r.route}  ${r.delta >= 0 ? "+" : ""}${(r.delta / 1024).toFixed(1)} KB` +
             (r.preloadedDelta !== undefined ? `  (preloaded ${r.preloadedDelta >= 0 ? "+" : ""}${(r.preloadedDelta / 1024).toFixed(1)} KB)` : ""),
         );
-      console.error(`  wins resolved: ${cmp.resolved.length}, new: ${cmp.introduced.length}`);
+      console.error(`  wins resolved: ${resolved.length}, new: ${introduced.length}`);
     }
     const violations = checkBudget(report, { routeBudgetBytes, maxSafeWinBytes });
     for (const v of violations) console.error(`wimb: ${v.message}`);
-    const exitCode = violations.length ? 1 : 0;
+    const exitCode = violations.length > 0 || (Boolean(args.route) && shown.routes.length === 0) ? 1 : 0;
     process.stdout.write("", () => process.exit(exitCode));
   },
 });
@@ -525,20 +540,36 @@ const openCommand = defineCommand({
   args: {
     cwd: { type: "string", description: "Project root", default: process.cwd() },
     url: { type: "string", description: "Visualizer base URL", default: DEFAULT_VISUALIZER_URL },
-    "no-launch": { type: "boolean", description: "Print the URL instead of opening a browser", default: false },
+    launch: { type: "boolean", description: "Open a browser", negativeDescription: "Print the URL instead of opening a browser", default: true },
   },
   async run({ args }) {
     try {
       const gz = buildPayload(resolve(args.cwd));
-      const inline = inlineUrl(args.url, gz);
+      let inline = inlineUrl(args.url, gz);
+      if (!inline) {
+        // Keep the link inline (works in every browser) when only the optional baseline pushes it over the limit.
+        inline = inlineUrl(args.url, buildPayload(resolve(args.cwd), { prev: false }));
+        if (inline) console.error("wimb: wins.prev.json left out to keep the link inline; use Open .wimb folder in the visualizer to compare.");
+      }
       if (inline) {
-        console.log(inline.length > 2000 ? `wimb: opening visualizer (${(inline.length / 1024).toFixed(0)} KB link)` : `wimb: ${inline}`);
-        if (!args["no-launch"]) launchBrowser(inline);
+        console.log(args.launch !== false && inline.length > 2000 ? `wimb: opening visualizer (${(inline.length / 1024).toFixed(0)} KB link)` : `wimb: ${inline}`);
+        if (args.launch !== false) launchBrowser(inline);
         return;
       }
+      const projectRoot = resolve(args.cwd);
       await serveOnce(gz, args.url, (url) => {
         console.log(`wimb: serving data on localhost until the page loads it (2 min max)\nwimb: ${url}`);
-        if (!args["no-launch"]) launchBrowser(url);
+        if (args.launch === false) return;
+        // Safari blocks fetching 127.0.0.1 from the hosted visualizer; prefer Chrome/Firefox/Edge.
+        const how = launchBrowser(url, { avoidSafari: true });
+        if (how === "default") {
+          console.error(
+            "wimb: Safari cannot fetch the localhost payload. Install Chrome or Firefox, or use Open .wimb folder in the visualizer.",
+          );
+          revealFolder(join(projectRoot, ".wimb"));
+        } else {
+          console.error(`wimb: opened in ${how} (Safari blocks the localhost fetch)`);
+        }
       });
     } catch (err) {
       fail(err);
@@ -564,11 +595,11 @@ const speedCommand = defineCommand({
     snapshot: { type: "boolean", description: "Copy plan.json to plan.prev.json after the run", default: false },
     "fail-on": { type: "string", description: "Exit 1 if any plan item at or above this severity (high|medium)" },
   },
-  async run({ args }) {
+  async run({ args, rawArgs }) {
     const projectRoot = resolve(args.cwd);
     let opts;
     try {
-      const rawUrls = [...(Array.isArray(args.url) ? args.url : [args.url])];
+      const rawUrls = collectFlag(rawArgs, "url");
       opts = {
         projectRoot,
         urls: parseUrlFlag(rawUrls),
@@ -619,11 +650,10 @@ const liveCommand = defineCommand({
     lighthouse: { type: "boolean", description: "Run Lighthouse via npx --no-install (first 3 pages)", default: false },
     "lighthouse-json": { type: "string", description: "Import existing Lighthouse JSON report(s); extra .json args are also imported" },
   },
-  async run({ args }) {
+  async run({ args, rawArgs }) {
     try {
       const pos = ((args as any)._ as string[] | undefined) ?? [];
-      const lhArg = args["lighthouse-json"] as unknown;
-      const lhJson = ([] as string[]).concat((lhArg as string | string[] | undefined) ?? [], pos.filter((x) => /\.json$/i.test(x)));
+      const lhJson = ([] as string[]).concat(collectFlag(rawArgs, "lighthouse-json"), pos.filter((x) => /\.json$/i.test(x)));
       const urls = pos.filter((x) => !/\.json$/i.test(x));
       const failOn = parseFailOn(args["fail-on"]);
       const int = (n: string, v: string | undefined, d: number) => {

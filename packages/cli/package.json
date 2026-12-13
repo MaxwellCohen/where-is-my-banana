@@ -1,6 +1,6 @@
 {
   "name": "@maxwellcohen/wimb",
-  "version": "0.4.0",
+  "version": "0.5.1",
   "description": "Find the import edges that, if cut or made lazy, shrink your first-load client JS the most (Next.js, Vite).",
   "license": "MIT",
   "author": "Maxwell Cohen",
@@ -29,7 +29,7 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "files": [
     "dist",

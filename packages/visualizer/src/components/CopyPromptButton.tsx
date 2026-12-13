@@ -1,7 +1,7 @@
 "use client";
 
-import { writeClipboard } from "@/lib/clipboard";
 import { useEffect, useRef, useState } from "react";
+import { writeClipboard } from "@/lib/clipboard";
 import { buildAgentPrompt } from "@/lib/agent-prompt";
 
 export function CopyPromptButton() {
@@ -21,12 +21,20 @@ export function CopyPromptButton() {
 
   return (
     <>
-      <button type="button" className="copy-prompt-btn" onClick={() => void onCopy()}>
+      <button
+        type="button"
+        className="copy-prompt-btn"
+        aria-label="Copy agent prompt to clipboard"
+        aria-live="polite"
+        onClick={() => void onCopy()}
+      >
         {copied === "ok" ? "Copied!" : copied === "fail" ? "Copy failed" : "Copy prompt"}
       </button>
       <details className="prompt-preview">
         <summary>View prompt</summary>
-        <pre className="prompt-text">{buildAgentPrompt(origin)}</pre>
+        <pre className="prompt-text" tabIndex={0} aria-label="Agent prompt">
+        {buildAgentPrompt(origin)}
+        </pre>
       </details>
     </>
   );
