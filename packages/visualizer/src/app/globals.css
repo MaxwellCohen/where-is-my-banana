@@ -786,3 +786,136 @@ code {
 .footer a:hover {
   text-decoration: underline;
 }
+
+.shell { min-height: 100vh; }
+.sidebar, .main, .seg { min-width: 0; }
+.route-name, .win, .hotspots, .route-head { overflow-wrap: anywhere; }
+.route-bytes { white-space: nowrap; }
+.route-list { max-height: 40vh; overflow: auto; }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.8rem;
+}
+.filters input, .filters select, .show-more {
+  color-scheme: dark;
+  background: var(--bg0);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.55rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.filters input { flex: 1 1 14rem; }
+.sidebar .filters select, .show-more { width: 100%; }
+.show-more { cursor: pointer; color: var(--accent); }
+.file-grid { overflow-x: auto; }
+.file-grid > * { min-width: 31rem; }
+.importer-row:disabled { cursor: default; opacity: 1; }
+.upload-btn:focus-within, .shell :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.drop-overlay {
+  position: fixed;
+  inset: 1rem;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgb(15 20 18 / 94%);
+  color: var(--accent);
+  border: 2px dashed currentColor;
+  border-radius: 1rem;
+  font-size: 1.25rem;
+}
+@media (max-width: 860px) {
+  .toolbar .seg { flex-wrap: wrap; }
+  .sidebar { max-height: 45vh; overflow: auto; }
+  .route-list { max-height: 23vh; }
+  .main { overflow-x: auto; }
+}
+
+.prompt-preview summary, .file-toggle {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+.prompt-preview[open] { width: 100%; }
+.prompt-text { overflow-wrap: anywhere; }
+.file-toggle { display: none; }
+.main { container-type: inline-size; }
+.win-head { flex-wrap: wrap; }
+@container (max-width: 39rem) {
+  .cols, .importer-cols { display: none; }
+  .file-grid > * { min-width: 0; }
+  .importer-row, .tree-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-block: 0.65rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .tree-name, .importer-name, .tree-pct { grid-column: 1 / -1; }
+  .tree-label, .importer-label-line {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tree-label .badge, .importer-label-line .badge { display: inline-block; margin-left: 0.25rem; }
+  .tree-metric, .importer-metric { text-align: left; font-size: 0.74rem; }
+  .tree-metric::before, .importer-metric::before {
+    display: block;
+    font: 0.7rem var(--sans);
+    margin-bottom: 0.15rem;
+    color: var(--muted);
+    content: "Self";
+  }
+  .tree-metric:nth-child(3)::before { content: "Subtree"; }
+  .importer-metric:nth-child(3)::before { content: "Pulls in"; }
+  .tree-metric:nth-child(4)::before, .importer-metric:nth-child(4)::before { content: "Routes"; }
+  .bars button { grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem; padding-block: 0.65rem; }
+  .bar-track { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 600px) {
+  .shell { padding: 1rem 0.75rem 2rem; }
+  .hero.compact .brand { display: inline-block; }
+  .file-toggle {
+    display: inline-block;
+    margin-left: 1rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.35rem;
+    border: 1px solid var(--line);
+    background: var(--bg1);
+  }
+  .compact .upload:not(.visible) { display: none; }
+  .toolbar, .upload, .layout { gap: 0.5rem; }
+  .toolbar { margin-top: 0.5rem; }
+  .seg button { padding: 0.45rem 0.55rem; }
+  .main, .sidebar { padding: 0.65rem; }
+  .sidebar .filters input { flex-basis: 8rem; }
+  .sidebar .filters select { width: auto; }
+  .sidebar { max-height: 32vh; }
+}
+
+.comparison {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.comparison ul { padding: 0; }
+.comparison li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding-block: 0.35rem;
+  font: 0.8rem var(--mono);
+}
+.comparison strong { white-space: nowrap; }
+.comparison .larger { color: var(--warn); }
+.comparison .smaller { color: var(--accent); }

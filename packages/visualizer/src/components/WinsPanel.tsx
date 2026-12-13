@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { writeClipboard } from "@/lib/clipboard";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "@/lib/format";
 import { editPrompt, type Win } from "@/lib/wins";
 
 interface Props {
   wins: Win[];
+  route?: string;
   droppedWins?: number;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -13,10 +15,22 @@ interface Props {
 
 export function WinsPanel({
   wins,
+  route,
   droppedWins = 0,
   selectedId,
   onSelect,
 }: Props) {
+  const [query, setQuery] = useState("");
+  const [safety, setSafety] = useState("all");
+  const filtered = useMemo(() => {
+    if (route !== undefined) return wins;
+    const term = query.trim().toLowerCase();
+    return wins.filter((w) =>
+      (safety === "all" || w.safety === safety) &&
+      (!term || [w.edge.importer, w.edge.imported, w.edge.packageName, w.fixKind,
+        w.edit.summary, ...Object.keys(w.routes)].some((value) => value?.toLowerCase().includes(term)))
+    ).sort((a, b) => b.totalSavedBytes - a.totalSavedBytes);
+  }, [wins, route, query, safety]);
   const [copied, setCopied] = useState<{ id: string; ok: boolean } | null>(
     null,
   );
@@ -24,12 +38,7 @@ export function WinsPanel({
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy(w: Win) {
-    let ok = true;
-    try {
-      await navigator.clipboard.writeText(editPrompt(w));
-    } catch {
-      ok = false;
-    }
+    const ok = await writeClipboard(editPrompt(w));
     setCopied({ id: w.id, ok });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(null), 1500);
@@ -55,8 +64,21 @@ export function WinsPanel({
   return (
     <>
       {warning}
+      {route === undefined && (
+        <div className="filters">
+          <input type="search" aria-label="Search wins" placeholder="Search routes, packages, files or fixes"
+            value={query} onChange={(e) => setQuery(e.target.value)} />
+          <select aria-label="Filter wins by safety" value={safety} onChange={(e) => setSafety(e.target.value)}>
+            <option value="all">All wins</option>
+            <option value="safe">Safe only</option>
+            <option value="needs-review">Needs review</option>
+          </select>
+          <span className="meta" role="status">{filtered.length} of {wins.length} wins</span>
+        </div>
+      )}
+      {!filtered.length && <p className="empty">No wins match these filters.</p>}
       <ul className="wins-list">
-        {wins.map((w) => {
+        {filtered.map((w) => {
           const active = w.id === selectedId;
           const routes = Object.keys(w.routes);
           return (
@@ -64,10 +86,12 @@ export function WinsPanel({
               <button
                 type="button"
                 className="win-head"
+                aria-label={`${w.edit.summary} · ${formatBytes(route === undefined ? w.totalSavedBytes : w.routes[route])} · ${w.safety}`}
+                aria-expanded={active}
                 onClick={() => onSelect(active ? null : w.id)}
               >
                 <span className="win-bytes">
-                  {formatBytes(w.totalSavedBytes)}
+                  {formatBytes(route === undefined ? w.totalSavedBytes : w.routes[route])}
                 </span>
                 <span className="badge fix">{w.fixKind}</span>
                 <span
@@ -93,6 +117,7 @@ export function WinsPanel({
               <button
                 type="button"
                 className="win-copy"
+                aria-label={`Copy edit for ${w.edge.importer}`}
                 onClick={() => void copy(w)}
               >
                 {copied?.id === w.id
@@ -102,11 +127,17 @@ export function WinsPanel({
                   : "Copy edit"}
               </button>
               {active ? (
-                <ol className="win-chain">
+                <>
+                  <p>{w.edit.summary}</p>
+                  {w.safetyReasons.map((reason, i) => <p key={i}>{reason}</p>)}
+                  <ol className="win-chain">
                   {w.chain.map((c, i) => (
                     <li key={`${i}:${c}`}>{c}</li>
                   ))}
-                </ol>
+                  </ol>
+                  <ol>{w.edit.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+                  {w.edit.verify && <p>Verify with {w.edit.verify}</p>}
+                </>
               ) : null}
             </li>
           );
