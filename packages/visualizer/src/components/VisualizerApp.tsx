@@ -812,6 +812,7 @@ export function VisualizerApp() {
               </>
             ) : view === "ornaments" ? (
               <RouteGraph
+                key={side}
                 routes={visibleRoutes}
                 trees={bundle.trees}
                 selected={selected}
@@ -828,17 +829,17 @@ export function VisualizerApp() {
                     </span>
                     {zoomId && zoomRoot !== tree ? (
                       <button type="button" onClick={() => setZoomId(null)}>
-                        Reset zoom
+                        Back to route
                       </button>
                     ) : null}
-                    <span>Click a block to zoom in; hover for details. Slices under 0.4% hidden.</span>
+                    <span>Select a block to explore its imports. Hover for details.</span>
                   </div>
                   {view === "treemap" ? (
-                    <TreemapView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <TreemapView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   ) : view === "icicle" ? (
-                    <IcicleView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <IcicleView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   ) : (
-                    <SunburstView root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
+                    <SunburstView key={side + selected} root={zoomRoot} onZoom={(n) => setZoomId(n.id)} />
                   )}
                 </>
               ) : (

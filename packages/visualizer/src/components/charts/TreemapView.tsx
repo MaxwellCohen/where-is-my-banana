@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { ZoomableSvg } from "./ZoomableSvg";
 import { formatBytes } from "@/lib/format";
 import { layoutTreemap, nodeColor } from "@/lib/viz-layout";
 import { buttonProps } from "@/lib/a11y";
@@ -12,7 +13,7 @@ const H = 560;
 export function TreemapView({ root, onZoom }: { root: TreeNode; onZoom: (n: TreeNode) => void }) {
   const cells = useMemo(() => layoutTreemap(root, W, H), [root]);
   return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`Treemap of ${root.label}, ${formatBytes(root.totalBytes)}, ${cells.length} blocks`}>
+    <ZoomableSvg key={root.id} width={W} height={H} label={`Treemap of ${root.label}, ${formatBytes(root.totalBytes)}, ${cells.length} blocks`}>
       {cells.map(({ node, depth, x, y, w, h }) => (
         <g
           key={`${node.id}:${x}:${y}`}
@@ -36,7 +37,7 @@ export function TreemapView({ root, onZoom }: { root: TreeNode; onZoom: (n: Tree
           ) : null}
         </g>
       ))}
-    </svg>
+    </ZoomableSvg>
   );
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ZoomableSvg } from "./ZoomableSvg";
 import { formatBytes } from "@/lib/format";
 import { buttonProps } from "@/lib/a11y";
 import { isVendor, sortedChildren } from "@/lib/tree-utils";
@@ -141,12 +142,12 @@ export function RouteGraph({
         <p className="empty">No pages match.</p>
       ) : (
         <div className="graph-wrap">
-          <svg
-            className="chart"
-            viewBox={`0 0 ${width} ${height}`}
+          <ZoomableSvg
+            key={JSON.stringify(roots.map((root) => root.id))}
+            width={width}
+            height={height}
             style={{ maxWidth: width, margin: "0 auto" }}
-            role="group"
-            aria-label={`Pages and their imports: ${roots.length} pages, ${all.length} nodes`}
+            label={`Pages and their imports: ${roots.length} pages, ${all.length} nodes`}
           >
             {all
               .filter((o) => o.parent)
@@ -203,7 +204,7 @@ export function RouteGraph({
                 </g>
               );
             })}
-          </svg>
+          </ZoomableSvg>
         </div>
       )}
     </>
